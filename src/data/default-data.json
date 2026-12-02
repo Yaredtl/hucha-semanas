@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "startDate": "2026-12-01",
+  "weeks": 20,
+  "goalCents": 30000,
+  "categories": [
+    { "id": "comida", "name": "Comida", "color": "#F26B3A", "kind": "gasto", "builtin": true },
+    { "id": "compras", "name": "Compras", "color": "#E89BB0", "kind": "gasto", "builtin": true },
+    { "id": "ocio", "name": "Ocio", "color": "#F2C14E", "kind": "gasto", "builtin": true },
+    { "id": "salidas", "name": "Salidas", "color": "#8FB8DE", "kind": "gasto", "builtin": true },
+    { "id": "transporte", "name": "Transporte", "color": "#9CC5A1", "kind": "gasto", "builtin": true },
+    { "id": "hogar", "name": "Hogar", "color": "#C9A27E", "kind": "gasto", "builtin": true },
+    { "id": "salud", "name": "Salud", "color": "#B9A6E0", "kind": "gasto", "builtin": true },
+    { "id": "otros", "name": "Otros", "color": "#8E9C93", "kind": "gasto", "builtin": true },
+    { "id": "sueldo", "name": "Sueldo", "color": "#B5D98A", "kind": "ingreso", "builtin": true },
+    { "id": "extra", "name": "Extra", "color": "#6FC2BE", "kind": "ingreso", "builtin": true },
+    { "id": "regalo", "name": "Regalo", "color": "#F2A7C3", "kind": "ingreso", "builtin": true },
+    { "id": "hucha", "name": "Hucha", "color": "#F2C14E", "kind": "ahorro", "builtin": true }
+  ],
+  "keywordOverrides": {},
+  "entries": []
+}
