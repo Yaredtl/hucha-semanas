@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import seed from '../data/default-data.json'
-import { detectCategory, learnOverrides, normalizeConcept } from './categorize'
-import type { Category } from './types'
+import { detectCategory, normalizeConcept, rememberConcepts } from './categorize'
+import type { Category, ConceptMemory } from './types'
 
 const categories = seed.categories as Category[]
-const ctx = { categories, overrides: {} }
+const ctx = { categories, overrides: [] as ConceptMemory[] }
 const gasto = (c: string) => detectCategory(c, 'gasto', ctx).categoryId
 const ingreso = (c: string) => detectCategory(c, 'ingreso', ctx).categoryId
 
@@ -50,20 +50,25 @@ describe('detectCategory', () => {
 
   it('detecta categorias propias por su nombre', () => {
     const own: Category = { id: 'masc', name: 'Mascotas', color: '#ffffff', kind: 'gasto', builtin: false }
-    expect(detectCategory('pienso mascotas', 'gasto', { categories: [...categories, own], overrides: {} }).categoryId).toBe('masc')
+    expect(detectCategory('pienso mascotas', 'gasto', { categories: [...categories, own], overrides: [] }).categoryId).toBe('masc')
   })
 
   it('las correcciones aprendidas tienen prioridad', () => {
-    const overrides = learnOverrides({}, [{ concept: 'Mercadona', categoryId: 'hogar' }], 'gasto', categories)
-    expect(overrides).toEqual({ mercadona: 'hogar' })
+    const overrides = rememberConcepts([], [{ concept: 'Mercadona', categoryId: 'hogar' }], 'gasto', categories)
+    expect(overrides).toEqual([{ type: 'gasto', concept: 'mercadona', categoryId: 'hogar' }])
     expect(detectCategory('mercadona', 'gasto', { categories, overrides }).categoryId).toBe('hogar')
     // Una correccion de gasto no se aplica a un ingreso
     expect(detectCategory('mercadona', 'ingreso', { categories, overrides }).categoryId).toBe('extra')
   })
 
-  it('no guarda correcciones que coinciden con lo detectado', () => {
-    const overrides = learnOverrides({ cine: 'hogar' }, [{ concept: 'cine', categoryId: 'ocio' }], 'gasto', categories)
-    expect(overrides).toEqual({})
+  it('recuerda la categoria aunque coincida con lo detectado', () => {
+    const overrides = rememberConcepts(
+      [{ type: 'gasto', concept: 'cine', categoryId: 'hogar' }],
+      [{ concept: 'cine', categoryId: 'ocio' }],
+      'gasto',
+      categories,
+    )
+    expect(overrides).toEqual([{ type: 'gasto', concept: 'cine', categoryId: 'ocio' }])
   })
 })
 
@@ -104,24 +109,45 @@ describe('detectCategory: empates', () => {
   it('a igual longitud gana el nombre de una categoria propia', () => {
     // "cafe" (4 letras) es palabra clave de salidas; la categoria propia "Café" debe ganar.
     const own: Category = { id: 'mi-cafe', name: 'Café', color: '#ffffff', kind: 'gasto', builtin: false }
-    const r = detectCategory('cafe', 'gasto', { categories: [...categories, own], overrides: {} })
+    const r = detectCategory('cafe', 'gasto', { categories: [...categories, own], overrides: [] })
     expect(r).toEqual({ categoryId: 'mi-cafe', source: 'name' })
   })
 
   it('una palabra clave mas larga sigue ganando al nombre', () => {
     const own: Category = { id: 'mi-bar', name: 'Bar', color: '#ffffff', kind: 'gasto', builtin: false }
-    expect(detectCategory('burger king', 'gasto', { categories: [...categories, own], overrides: {} }).categoryId).toBe(
+    expect(detectCategory('burger king', 'gasto', { categories: [...categories, own], overrides: [] }).categoryId).toBe(
       'salidas',
     )
   })
 })
 
-describe('detectCategory: correcciones', () => {
-  it('solo usa propiedades propias de keywordOverrides', () => {
+describe('detectCategory: memoria por tipo y concepto', () => {
+  it('nombres de propiedades de Object no se leen como recuerdos', () => {
     // "constructor" existe en Object.prototype: no debe leerse como correccion.
     expect(detectCategory('constructor', 'gasto', ctx)).toEqual({ categoryId: 'otros', source: 'fallback' })
-    // Pero si es una correccion propia, si se aplica.
-    const overrides = JSON.parse('{"constructor": "hogar"}') as Record<string, string>
+    // Pero si es un recuerdo de verdad, si se aplica.
+    const overrides: ConceptMemory[] = [{ type: 'gasto', concept: 'constructor', categoryId: 'hogar' }]
     expect(detectCategory('Constructor', 'gasto', { categories, overrides }).categoryId).toBe('hogar')
+  })
+
+  it('el mismo concepto como gasto no borra el recuerdo como ingreso', () => {
+    let overrides = rememberConcepts([], [{ concept: 'Bizum', categoryId: 'regalo' }], 'ingreso', categories)
+    overrides = rememberConcepts(overrides, [{ concept: 'bizum', categoryId: 'salidas' }], 'gasto', categories)
+    expect(overrides).toEqual([
+      { type: 'ingreso', concept: 'bizum', categoryId: 'regalo' },
+      { type: 'gasto', concept: 'bizum', categoryId: 'salidas' },
+    ])
+    expect(detectCategory('bizum', 'ingreso', { categories, overrides })).toEqual({ categoryId: 'regalo', source: 'override' })
+    expect(detectCategory('bizum', 'gasto', { categories, overrides })).toEqual({ categoryId: 'salidas', source: 'override' })
+  })
+
+  it('los conceptos numericos respetan el orden de uso', () => {
+    // Con un objeto JS, "2024" iria delante de todo y se podaria primero aunque fuera el mas reciente.
+    let overrides = rememberConcepts([], [{ concept: 'cine', categoryId: 'ocio' }], 'gasto', categories)
+    overrides = rememberConcepts(overrides, [{ concept: '2024', categoryId: 'hogar' }], 'gasto', categories)
+    expect(overrides.map((m) => m.concept)).toEqual(['cine', '2024'])
+    overrides = rememberConcepts(overrides, [{ concept: 'nuevo', categoryId: 'salud' }], 'gasto', categories)
+    // Con tope 2 (simulado podando la lista) sale el mas antiguo, no el numerico.
+    expect(overrides.slice(-2).map((m) => m.concept)).toEqual(['2024', 'nuevo'])
   })
 })

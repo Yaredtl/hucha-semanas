@@ -5,8 +5,10 @@ import {
   backupCorrupt,
   backupFileName,
   createSeed,
+  CURRENT_VERSION,
   LIMITS,
   load,
+  migrate,
   parseDocument,
   save,
   serialize,
@@ -45,7 +47,7 @@ describe('almacenamiento', () => {
       expect(r.seeded).toBe(true)
       expect(r.data.goalCents).toBe(30000)
       expect(r.data.categories).toHaveLength(12)
-      expect(r.data.version).toBe(2)
+      expect(r.data.version).toBe(3)
     }
   })
 
@@ -71,9 +73,22 @@ describe('almacenamiento', () => {
     expect(r.ok).toBe(false)
   })
 
-  it('rechaza versiones futuras', () => {
+  it('rechaza versiones futuras con un error distinguible', () => {
     const r = parseDocument(JSON.stringify({ ...createSeed(seed), version: 99 }))
     expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.kind).toBe('newer-version')
+    expect(migrate({ version: 99 })).toMatchObject({ ok: false, kind: 'newer-version' })
+  })
+
+  it('load distingue datos de una version mas nueva de datos danados', () => {
+    const s = new MemoryStorage()
+    s.setItem(STORAGE_KEY, JSON.stringify({ ...createSeed(seed), version: CURRENT_VERSION + 1 }))
+    const r = load(s, seed)
+    expect(r).toMatchObject({ status: 'corrupt', kind: 'newer-version' })
+    s.setItem(STORAGE_KEY, '{ esto no es json')
+    expect(load(s, seed)).toMatchObject({ status: 'corrupt', kind: 'invalid' })
+    s.setItem(STORAGE_KEY, JSON.stringify({ ...createSeed(seed), goalCents: -1 }))
+    expect(load(s, seed)).toMatchObject({ status: 'corrupt', kind: 'invalid' })
   })
 
   it('no escribe datos que no validan', () => {
@@ -243,15 +258,38 @@ describe('validate: limites y reconstruccion', () => {
     expect(Object.keys(r.data.categories[0]).sort()).toEqual(['builtin', 'color', 'id', 'kind', 'name'])
   })
 
-  it('una clave "__proto__" en las correcciones no contamina prototipos', () => {
-    const text = serialize(createSeed(seed)).replace(
-      '"keywordOverrides":{}',
+  it('una correccion v2 "__proto__" migra como dato sin contaminar prototipos', () => {
+    const text = serialize({ ...createSeed(seed), version: 2 }).replace(
+      '"keywordOverrides":[]',
       '"keywordOverrides":{"__proto__":"hogar"}',
     )
     const r = parseDocument(text)
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(Object.getPrototypeOf(r.data.keywordOverrides)).toBe(Object.prototype)
-    expect(Object.hasOwn(r.data.keywordOverrides, '__proto__')).toBe(true)
+    expect(r.data.keywordOverrides).toEqual([{ type: 'gasto', concept: '__proto__', categoryId: 'hogar' }])
+    expect(Object.getPrototypeOf(r.data.keywordOverrides[0])).toBe(Object.prototype)
+    expect(({} as Record<string, unknown>).hogar).toBeUndefined()
+  })
+
+  it('valida la memoria: tipo, concepto y categoria del mismo tipo', () => {
+    const data = createSeed(seed)
+    const withMemory = (keywordOverrides: unknown) => validate({ ...data, keywordOverrides })
+    expect(withMemory([{ type: 'gasto', concept: 'pan', categoryId: 'comida' }]).ok).toBe(true)
+    expect(withMemory({ pan: 'comida' }).ok).toBe(false)
+    expect(withMemory([{ type: 'ahorro', concept: 'pan', categoryId: 'hucha' }]).ok).toBe(false)
+    expect(withMemory([{ type: 'ingreso', concept: 'pan', categoryId: 'comida' }]).ok).toBe(false)
+    expect(withMemory([{ type: 'gasto', concept: '', categoryId: 'comida' }]).ok).toBe(false)
+    expect(withMemory([{ type: 'gasto', concept: 'pan', categoryId: 'nope' }]).ok).toBe(false)
+    expect(withMemory([{ type: 'gasto', concept: 'a'.repeat(LIMITS.text + 1), categoryId: 'comida' }]).ok).toBe(false)
+    // Mismo tipo + concepto repetido: cuenta el ultimo uso, sin duplicar.
+    const r = withMemory([
+      { type: 'gasto', concept: 'pan', categoryId: 'comida' },
+      { type: 'ingreso', concept: 'pan', categoryId: 'extra' },
+      { type: 'gasto', concept: 'pan', categoryId: 'hogar' },
+    ])
+    expect(r.ok && r.data.keywordOverrides).toEqual([
+      { type: 'ingreso', concept: 'pan', categoryId: 'extra' },
+      { type: 'gasto', concept: 'pan', categoryId: 'hogar' },
+    ])
   })
 })

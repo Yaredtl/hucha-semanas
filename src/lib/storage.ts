@@ -1,29 +1,41 @@
+import { MAX_OVERRIDES, MemoryBuilder, normalizeConcept } from './categorize'
 import { isISODate, isInRange, todayISO } from './dates'
 import { MAX_CENTS } from './money'
-import type { AppData, Category, Entry, EntryType, Line } from './types'
+import type { AppData, Category, ConceptMemory, Entry, EntryType, Line, MemoryType } from './types'
 
 /**
  * Modulo de almacenamiento: el UNICO sitio que lee y escribe el documento JSON.
  *
  * - load(): lee localStorage, migra y valida. Si no hay nada, siembra con default-data.json.
- *   Si el contenido esta corrupto devuelve status "corrupt" y NO lo sobrescribe.
+ *   Si el contenido esta corrupto devuelve status "corrupt" y NO lo sobrescribe. Si es de una
+ *   version mas nueva que la app (otra pestana ya actualizada), lo indica con kind "newer-version".
  * - save(): serializa y escribe. Devuelve un resultado en vez de lanzar.
  * - parseImport(): mismo camino (parse -> migrate -> validate) para un archivo subido.
  *
  * Las funciones reciben un Storage para poder testearlas sin navegador.
  */
 
-export const CURRENT_VERSION = 2
+export const CURRENT_VERSION = 3
 export const STORAGE_KEY = 'hucha-semanas:data'
 export const BACKUP_PREFIX = 'hucha-semanas:corrupt-backup:'
 
+/**
+ * Por que no se pudo leer un documento:
+ * - "invalid": esta danado o no tiene la forma esperada.
+ * - "newer-version": lo escribio una version mas nueva de la app. No esta danado: esta
+ *   pestana es la antigua y debe recargarse (nunca ofrecer borrarlo).
+ */
+export type ErrorKind = 'invalid' | 'newer-version'
+
 export type LoadResult =
   | { status: 'ok'; data: AppData; seeded: boolean }
-  | { status: 'corrupt'; raw: string; errors: string[] }
+  | { status: 'corrupt'; raw: string; errors: string[]; kind: ErrorKind }
 
 export type SaveResult = { ok: true } | { ok: false; error: string }
 
-export type ParseResult = { ok: true; data: AppData } | { ok: false; errors: string[] }
+export type ParseResult = { ok: true; data: AppData } | { ok: false; errors: string[]; kind: ErrorKind }
+
+export type MigrateResult = { ok: true; doc: unknown } | { ok: false; errors: string[]; kind: ErrorKind }
 
 /* ---------------------------------------------------------------- migraciones */
 
@@ -56,25 +68,73 @@ export const migrations: Record<number, Migration> = {
     for (let n = 2; ids.has(id); n++) id = `${HUCHA_CATEGORY.id}-${n}`
     return { ...doc, version: 2, categories: [...categories, { ...HUCHA_CATEGORY, id }] }
   },
+  // v2 -> v3: las lineas de la hucha pueden ser negativas (retiradas) y keywordOverrides pasa a
+  // ser la memoria de categoria: una lista ordenada [{ type, concept, categoryId }]. Se siembra
+  // con las correcciones y el historial para que funcione desde ya.
+  2: (doc) => ({ ...doc, version: 3, keywordOverrides: seedMemory(doc) }),
 }
 
-export function migrate(input: unknown): { ok: true; doc: unknown } | { ok: false; errors: string[] } {
-  if (!isObject(input)) return { ok: false, errors: ['El contenido no es un objeto JSON.'] }
+/**
+ * Memoria inicial: primero las correcciones que ya habia (objeto concepto -> categoria, sin tipo:
+ * el tipo sale de la categoria) y, encima, el uso de cada concepto en los movimientos, del mas
+ * antiguo al mas reciente por updatedAt (a igual updatedAt, manda el orden del array).
+ *
+ * Defensiva: si keywordOverrides no es un objeto devuelve null para que la validacion avise.
+ * Una correccion que apunte a una categoria inexistente se conserva tal cual (ya era invalida
+ * en la v2 y la validacion lo dira); una que apunte a la Hucha se descarta (no sirve de nada).
+ */
+function seedMemory(doc: Record<string, unknown>): unknown {
+  const current = doc.keywordOverrides
+  if (!isObject(current)) return null
+  const kinds = new Map<unknown, unknown>()
+  if (Array.isArray(doc.categories)) for (const c of doc.categories) if (isObject(c)) kinds.set(c.id, c.kind)
+
+  const invalid: unknown[] = []
+  const memory = new MemoryBuilder()
+  for (const [concept, categoryId] of Object.entries(current)) {
+    const kind = kinds.get(categoryId)
+    if (kind === 'ahorro') continue
+    if (kind === 'gasto' || kind === 'ingreso') memory.remember({ type: kind, concept, categoryId: categoryId as string })
+    else invalid.push({ type: null, concept, categoryId })
+  }
+
+  const entries = Array.isArray(doc.entries) ? doc.entries.filter(isObject) : []
+  const stamp = (e: Record<string, unknown>) => {
+    const t = typeof e.updatedAt === 'string' ? Date.parse(e.updatedAt) : Number.NaN
+    return Number.isNaN(t) ? 0 : t
+  }
+  // sort es estable: con el mismo updatedAt se respeta el orden del array.
+  for (const e of [...entries].sort((a, b) => stamp(a) - stamp(b))) {
+    if ((e.type !== 'gasto' && e.type !== 'ingreso') || !Array.isArray(e.lines)) continue
+    for (const l of e.lines) {
+      if (!isObject(l) || typeof l.concept !== 'string' || typeof l.categoryId !== 'string') continue
+      if (kinds.get(l.categoryId) !== e.type) continue
+      const key = normalizeConcept(l.concept)
+      if (!key || key.length > LIMITS.text) continue
+      memory.remember({ type: e.type, concept: key, categoryId: l.categoryId })
+    }
+  }
+  return [...invalid, ...memory.toArray()]
+}
+
+export function migrate(input: unknown): MigrateResult {
+  if (!isObject(input)) return { ok: false, kind: 'invalid', errors: ['El contenido no es un objeto JSON.'] }
   let doc = input
   const initial = doc.version
   if (typeof initial !== 'number' || !Number.isInteger(initial) || initial < 1) {
-    return { ok: false, errors: ['Falta el campo "version" o no es válido.'] }
+    return { ok: false, kind: 'invalid', errors: ['Falta el campo "version" o no es válido.'] }
   }
   let version: number = initial
   if (version > CURRENT_VERSION) {
     return {
       ok: false,
+      kind: 'newer-version',
       errors: [`El archivo es de una versión más nueva (${version}) que la de la app (${CURRENT_VERSION}).`],
     }
   }
   while (version < CURRENT_VERSION) {
     const step = migrations[version]
-    if (!step) return { ok: false, errors: [`No hay migración desde la versión ${version}.`] }
+    if (!step) return { ok: false, kind: 'invalid', errors: [`No hay migración desde la versión ${version}.`] }
     doc = step(doc)
     version = doc.version as number
   }
@@ -90,6 +150,8 @@ export const LIMITS = {
   categories: 200,
   linesPerEntry: 50,
   text: 200,
+  /** Conceptos recordados. Si un archivo trae mas, se conservan los mas recientes. */
+  overrides: MAX_OVERRIDES,
 } as const
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -99,9 +161,17 @@ function isObject(v: unknown): v is Record<string, unknown> {
 const HEX_RE = /^#[0-9a-fA-F]{6}$/
 export const ENTRY_TYPES: readonly EntryType[] = ['gasto', 'ingreso', 'ahorro']
 const isType = (v: unknown): v is EntryType => ENTRY_TYPES.includes(v as EntryType)
+const isMemoryType = (v: unknown): v is MemoryType => v === 'gasto' || v === 'ingreso'
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const isCents = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_CENTS
+/** Importe de una linea: entero, distinto de 0 y, salvo en la hucha, positivo. */
+const isLineAmount = (v: unknown, type: unknown): v is number =>
+  typeof v === 'number' &&
+  Number.isInteger(v) &&
+  v !== 0 &&
+  Math.abs(v) <= MAX_CENTS &&
+  (v > 0 || type === 'ahorro')
 const isTimestamp = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 
 /**
@@ -111,7 +181,7 @@ const isTimestamp = (v: unknown): v is string => typeof v === 'string' && !Numbe
  */
 export function validate(doc: unknown): ParseResult {
   const errors: string[] = []
-  if (!isObject(doc)) return { ok: false, errors: ['El contenido no es un objeto JSON.'] }
+  if (!isObject(doc)) return { ok: false, kind: 'invalid', errors: ['El contenido no es un objeto JSON.'] }
 
   if (doc.version !== CURRENT_VERSION) errors.push('Versión no soportada.')
   if (!isISODate(doc.startDate)) errors.push('"startDate" debe ser una fecha AAAA-MM-DD.')
@@ -159,17 +229,33 @@ export function validate(doc: unknown): ParseResult {
   }
   const catById = new Map(categories.map((c) => [c.id, c]))
 
-  const keywordOverrides: Record<string, string> = {}
-  if (!isObject(doc.keywordOverrides)) {
-    errors.push('"keywordOverrides" debe ser un objeto.')
+  // Memoria de categoria: lista ordenada (la mas reciente al final) de { type, concept, categoryId }.
+  const remembered = new MemoryBuilder()
+  if (!Array.isArray(doc.keywordOverrides)) {
+    errors.push('"keywordOverrides" debe ser una lista.')
   } else {
-    for (const [k, v] of Object.entries(doc.keywordOverrides)) {
-      if (k.length > LIMITS.text) errors.push(`Corrección demasiado larga (máximo ${LIMITS.text} caracteres).`)
-      else if (typeof v !== 'string' || !catById.has(v)) errors.push(`Corrección "${k}": categoría inexistente.`)
-      // defineProperty: una clave "__proto__" queda como dato propio y no toca el prototipo.
-      else Object.defineProperty(keywordOverrides, k, { value: v, enumerable: true, writable: true, configurable: true })
-    }
+    doc.keywordOverrides.forEach((m: unknown, i: number) => {
+      const where = `Concepto recordado ${i + 1}`
+      if (!isObject(m)) return errors.push(`${where}: no es un objeto.`)
+      const before = errors.length
+      if (!isMemoryType(m.type)) errors.push(`${where}: "type" debe ser gasto o ingreso.`)
+      if (!isNonEmptyString(m.concept)) errors.push(`${where}: falta "concept".`)
+      else if (m.concept.length > LIMITS.text) errors.push(`${where}: supera ${LIMITS.text} caracteres.`)
+      const cat = typeof m.categoryId === 'string' ? catById.get(m.categoryId) : undefined
+      if (!cat) errors.push(`${where}: categoría inexistente.`)
+      else if (isMemoryType(m.type) && cat.kind !== m.type) errors.push(`${where}: la categoría no es de ${m.type}.`)
+      // Un repetido (mismo tipo + concepto) cuenta como uso mas reciente: se queda el ultimo.
+      if (errors.length === before) {
+        remembered.remember({
+          type: m.type as MemoryType,
+          concept: m.concept as string,
+          categoryId: m.categoryId as string,
+        })
+      }
+    })
   }
+  // Tope de conceptos recordados: se conservan los ultimos (los usados mas recientemente).
+  const memory: ConceptMemory[] = remembered.toArray(LIMITS.overrides)
 
   const entries: Entry[] = []
   if (!Array.isArray(doc.entries)) {
@@ -212,7 +298,13 @@ export function validate(doc: unknown): ParseResult {
         else lineIds.add(l.id)
         if (typeof l.concept !== 'string') errors.push(`${lw}: "concept" debe ser texto.`)
         else if (l.concept.length > LIMITS.text) errors.push(`${lw}: el concepto supera ${LIMITS.text} caracteres.`)
-        if (!isCents(l.amountCents) || l.amountCents === 0) errors.push(`${lw}: importe no válido.`)
+        if (!isLineAmount(l.amountCents, e.type)) {
+          errors.push(
+            typeof l.amountCents === 'number' && l.amountCents < 0 && e.type !== 'ahorro'
+              ? `${lw}: solo los movimientos de hucha admiten importes negativos.`
+              : `${lw}: importe no válido.`,
+          )
+        }
         const cat = typeof l.categoryId === 'string' ? catById.get(l.categoryId) : undefined
         if (!cat) errors.push(`${lw}: categoría inexistente.`)
         else if (isType(e.type) && cat.kind !== e.type) errors.push(`${lw}: la categoría no es de ${e.type}.`)
@@ -236,7 +328,7 @@ export function validate(doc: unknown): ParseResult {
     })
   }
 
-  if (errors.length) return { ok: false, errors }
+  if (errors.length) return { ok: false, kind: 'invalid', errors }
   return {
     ok: true,
     data: {
@@ -245,7 +337,7 @@ export function validate(doc: unknown): ParseResult {
       weeks: doc.weeks as number,
       goalCents: doc.goalCents as number,
       categories,
-      keywordOverrides,
+      keywordOverrides: memory,
       entries,
     },
   }
@@ -257,7 +349,7 @@ export function parseDocument(text: string): ParseResult {
   try {
     parsed = JSON.parse(text)
   } catch {
-    return { ok: false, errors: ['El archivo no es JSON válido.'] }
+    return { ok: false, kind: 'invalid', errors: ['El archivo no es JSON válido.'] }
   }
   const migrated = migrate(parsed)
   if (!migrated.ok) return migrated
@@ -283,7 +375,7 @@ export function load(storage: Storage, seed: unknown): LoadResult {
   }
   if (raw === null) return { status: 'ok', data: createSeed(seed), seeded: true }
   const parsed = parseDocument(raw)
-  if (!parsed.ok) return { status: 'corrupt', raw, errors: parsed.errors }
+  if (!parsed.ok) return { status: 'corrupt', raw, errors: parsed.errors, kind: parsed.kind }
   return { status: 'ok', data: parsed.data, seeded: false }
 }
 

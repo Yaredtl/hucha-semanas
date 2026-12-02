@@ -46,7 +46,14 @@ function subscribe(listener: () => void) {
 window.addEventListener('storage', (event) => {
   if (storageVolatile) return
   if (event.key !== STORAGE_KEY && event.key !== null) return
-  snapshot = load(appStorage, seed)
+  const next = load(appStorage, seed)
+  // Otra pestana ya tiene una version mas nueva de la app y guardo con su formato: esta pestana
+  // es la antigua. No esta danado: se recarga para coger la version nueva.
+  if (next.status === 'corrupt' && next.kind === 'newer-version') {
+    location.reload()
+    return
+  }
+  snapshot = next
   emit()
 })
 
@@ -84,6 +91,10 @@ export function backupCurrentCorrupt(raw: string): string | null {
 
 /** Recuperacion explicita tras datos corruptos: aparta la copia (si se puede) y empieza de cero. */
 export function resetAfterCorruption(): CommitResult {
+  // Datos de una version mas nueva: no estan danados, nunca se pisan.
+  if (snapshot.status === 'corrupt' && snapshot.kind === 'newer-version') {
+    return { ok: false, error: 'Recarga la página para usar la versión nueva de la app.' }
+  }
   if (snapshot.status === 'corrupt') backupCurrentCorrupt(snapshot.raw)
   return replaceAll(createSeed(seed))
 }

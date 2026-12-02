@@ -6,8 +6,9 @@ import { shortDayLabel } from '../lib/dates'
 import { centsToInput, formatEUR, formatEURSigned, MAX_CENTS, parseAmount } from '../lib/money'
 import { LIMITS } from '../lib/storage'
 import { entrySigned } from '../lib/totals'
-import type { Category, Entry, EntryType, Line } from '../lib/types'
+import type { Category, ConceptMemory, Entry, EntryType, Line } from '../lib/types'
 import { CategoryEditor } from './CategoryEditor'
+import { DirectionToggle, type HuchaDirection } from './DirectionToggle'
 import { CategoryGrid } from './CategoryGrid'
 import { Sheet } from './Sheet'
 
@@ -19,21 +20,28 @@ import { Sheet } from './Sheet'
  */
 
 const TONE: Record<EntryType, string> = { gasto: 'tone-gasto', ingreso: 'tone-ingreso', ahorro: 'tone-ahorro' }
+
+/** Color de un importe: las retiradas de la hucha (negativas) van en mandarina. */
+function toneOf(type: EntryType, cents: number): string {
+  return type === 'ahorro' && cents < 0 ? 'tone-retirada' : TONE[type]
+}
 const MAX_EUROS_LABEL = formatEUR(MAX_CENTS)
 
 export type CategoryMap = Map<string, Category>
 
 /** Icono de hucha sobre fondo mostaza: distingue los aportes en cualquier lista. */
-function HuchaMark({ size = 'md' }: { size?: 'sm' | 'md' }) {
+function HuchaMark({ size = 'md', out = false }: { size?: 'sm' | 'md'; out?: boolean }) {
   return (
-    <i className={`swatch swatch--${size} swatch--hucha`} aria-hidden="true">
+    <i className={`swatch swatch--${size} swatch--hucha`} data-out={out || undefined} aria-hidden="true">
       <PiggyBank size={size === 'md' ? 20 : 12} weight="fill" />
     </i>
   )
 }
 
 function lineTitle(line: Line, cat: Category | undefined, type: EntryType): string {
-  return line.concept || (type === 'ahorro' ? 'Aporte a la hucha' : cat?.name) || 'Sin concepto'
+  if (line.concept) return line.concept
+  if (type === 'ahorro') return line.amountCents < 0 ? 'Retirada de la hucha' : 'Aporte a la hucha'
+  return cat?.name || 'Sin concepto'
 }
 
 /* ---------------------------------------------------------------- una linea */
@@ -48,18 +56,19 @@ export function EntryRow({ entry, catById, onEdit }: EntryRowProps) {
   const line = entry.lines[0]
   const cat = catById.get(line.categoryId)
   const isHucha = entry.type === 'ahorro'
+  const signed = entrySigned(entry)
   return (
     <button type="button" className="reg" data-kind={entry.type} data-entry-head={entry.id} onClick={() => onEdit(entry)}>
       {isHucha ? (
-        <HuchaMark />
+        <HuchaMark out={signed < 0} />
       ) : (
         <i className="swatch swatch--md" style={{ background: cat?.color }} aria-hidden="true" />
       )}
       <span className="reg__text">
         <span className="reg__title">{lineTitle(line, cat, entry.type)}</span>
-        <small>{isHucha ? 'Hucha' : cat?.name}</small>
+        <small>{isHucha ? (signed < 0 ? 'Hucha · sacado' : 'Hucha') : cat?.name}</small>
       </span>
-      <b className={`reg__amount num ${TONE[entry.type]}`}>{formatEURSigned(entrySigned(entry))}</b>
+      <b className={`reg__amount num ${toneOf(entry.type, signed)}`}>{formatEURSigned(signed)}</b>
     </button>
   )
 }
@@ -70,7 +79,7 @@ interface EntryGroupProps {
   entry: Entry
   catById: CategoryMap
   categories: Category[]
-  overrides: Record<string, string>
+  overrides: readonly ConceptMemory[]
   open: boolean
   onToggle: () => void
   /** Id de la linea que se esta editando (solo una a la vez en toda la lista). */
@@ -108,6 +117,7 @@ export function EntryGroup({
     (c): c is Category => c !== undefined,
   )
   const title = `${lineTitle(first, catById.get(first.categoryId), entry.type)} y ${entry.lines.length - 1} más`
+  const signed = entrySigned(entry)
 
   return (
     <div className="acc" data-open={open || undefined} data-kind={entry.type}>
@@ -117,7 +127,7 @@ export function EntryGroup({
         data-entry-head={entry.id}
         aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
         {isHucha ? (
-          <HuchaMark />
+          <HuchaMark out={signed < 0} />
         ) : (
           <span className="dots" data-count={Math.min(cats.length, 4)} aria-hidden="true">
             {cats.slice(0, 4).map((c) => (
@@ -132,7 +142,7 @@ export function EntryGroup({
             {isHucha ? 'Hucha' : cats.map((c) => c.name).join(', ')}
           </small>
         </span>
-        <b className={`reg__amount num ${TONE[entry.type]}`}>{formatEURSigned(entrySigned(entry))}</b>
+        <b className={`reg__amount num ${toneOf(entry.type, signed)}`}>{formatEURSigned(signed)}</b>
         <CaretDown className="acc__chev" size={18} weight="bold" aria-hidden="true" />
       </button>
 
@@ -177,7 +187,7 @@ interface LineItemProps {
   index: number
   catById: CategoryMap
   categories: Category[]
-  overrides: Record<string, string>
+  overrides: readonly ConceptMemory[]
   editing: boolean
   onEdit: (on: boolean) => void
   onClose: () => void
@@ -223,7 +233,7 @@ function LineItem({
         onClick={() => onEdit(!editing)}
       >
         {isHucha ? (
-          <HuchaMark size="sm" />
+          <HuchaMark size="sm" out={line.amountCents < 0} />
         ) : (
           <i className="swatch swatch--sm" style={{ background: cat?.color }} aria-hidden="true" />
         )}
@@ -231,7 +241,7 @@ function LineItem({
           <span>{lineTitle(line, cat, entry.type)}</span>
           {!isHucha && line.concept && <small>{cat?.name}</small>}
         </span>
-        <b className={`num ${TONE[entry.type]}`}>{formatEUR(line.amountCents)}</b>
+        <b className={`num ${toneOf(entry.type, line.amountCents)}`}>{formatEUR(line.amountCents)}</b>
         <PencilSimple className="acc-line__pen" size={16} weight="bold" aria-hidden="true" />
       </button>
       <div id={editorId}>
@@ -262,7 +272,7 @@ interface LineEditorProps {
   line: Line
   index: number
   categories: Category[]
-  overrides: Record<string, string>
+  overrides: readonly ConceptMemory[]
   onDirtyChange: (dirty: boolean) => void
   onCancel: () => void
   onSave: (edit: LineEdit) => void
@@ -287,7 +297,12 @@ function LineEditor({
   const detect = (concept: string) => detectCategory(concept, type, { categories, overrides }).categoryId
 
   const [concept, setConcept] = useState(line.concept)
-  const [amountText, setAmountText] = useState(() => centsToInput(line.amountCents))
+  // En la hucha el signo va en Meter / Sacar y el campo muestra el importe sin signo.
+  const [direction, setDirection] = useState<HuchaDirection>(line.amountCents < 0 ? 'out' : 'in')
+  const sign = isHucha && direction === 'out' ? -1 : 1
+  const [amountText, setAmountText] = useState(() => centsToInput(Math.abs(line.amountCents)))
+  const parsed = parseAmount(amountText)
+  const signedCents = parsed === null ? null : parsed * sign
   const [categoryId, setCategoryId] = useState(line.categoryId)
   // Misma regla que el registro: si la categoria no se toca, sigue al concepto (autodeteccion).
   const [picked, setPicked] = useState(false)
@@ -300,7 +315,7 @@ function LineEditor({
   // Hay cambios sin guardar respecto a la linea guardada (lo que updateLine consideraria un cambio).
   const dirty =
     concept.trim() !== line.concept ||
-    parseAmount(amountText) !== line.amountCents ||
+    signedCents !== line.amountCents ||
     (!isHucha && (selected?.id ?? line.categoryId) !== line.categoryId)
   useEffect(() => {
     onDirtyChange(dirty)
@@ -315,6 +330,8 @@ function LineEditor({
     amountRef.current?.focus()
   }
 
+  // Mismo criterio que el registro: si el concepto nuevo ya se uso, toma su categoria recordada;
+  // si no, la autodetectada. Una eleccion a mano (picked) se respeta.
   const changeConcept = (value: string) => {
     setConcept(value)
     if (!picked && !isHucha && value.trim() !== line.concept.trim()) setCategoryId(detect(value))
@@ -327,17 +344,16 @@ function LineEditor({
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const cents = parseAmount(amountText)
-    if (cents === null || cents <= 0) {
+    if (parsed === null || signedCents === null || parsed <= 0) {
       setError(amountText.trim() ? 'Ese importe no es válido.' : 'Falta el importe.')
       return
     }
-    if (cents > MAX_CENTS) {
+    if (parsed > MAX_CENTS) {
       setError(`Máximo ${MAX_EUROS_LABEL}.`)
       return
     }
     setError(null)
-    onSave({ concept, amountCents: cents, categoryId: selected?.id ?? line.categoryId, corrected: picked })
+    onSave({ concept, amountCents: signedCents, categoryId: selected?.id ?? line.categoryId })
   }
 
   const errId = `${id}-err`
@@ -389,6 +405,8 @@ function LineEditor({
             {error}
           </p>
         )}
+
+        {isHucha && <DirectionToggle value={direction} onChange={setDirection} />}
 
         {!isHucha && selected && (
           <CategoryGrid

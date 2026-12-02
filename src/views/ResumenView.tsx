@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type RefObject } from 'react'
 import { BackupPanel } from '../components/BackupPanel'
 import { CategoryManager } from '../components/CategoryManager'
 import { GoalHero } from '../components/GoalHero'
@@ -12,9 +12,10 @@ interface ResumenViewProps {
   active: boolean
   /** Fecha local de hoy (cambia al reanudar la app otro dia). */
   today: string
+  pillRef: RefObject<HTMLElement | null>
 }
 
-export function ResumenView({ active, today }: ResumenViewProps) {
+export function ResumenView({ active, today, pillRef }: ResumenViewProps) {
   const data = useAppData()
   const { entries, categories, startDate, weeks, goalCents } = data
   const week = currentWeek(startDate, weeks, today)
@@ -31,12 +32,15 @@ export function ResumenView({ active, today }: ResumenViewProps) {
 
   return (
     <div className="stack-lg">
-      <GoalHero progress={progress} weeks={weeks} active={active} />
+      <GoalHero progress={progress} weeks={weeks} active={active} today={today} pillRef={pillRef} />
 
       <section className="block" aria-labelledby="h-tarros">
         <div className="block__head">
           <h2 id="h-tarros">Las {weeks} semanas</h2>
-          <p className="muted">Cada tarro se llena con el balance de la semana más lo que metes en la hucha.</p>
+          <p className="muted">
+            Cada tarro se llena con el balance de la semana más lo que metes en la hucha. Lo que sacas lo vacía, como
+            mucho hasta 0.
+          </p>
         </div>
         <Jars jars={jars} startDate={startDate} active={active} />
         <ul className="legend" aria-label="Leyenda">

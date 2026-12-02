@@ -1,9 +1,10 @@
-import type { Category, EntryType } from './types'
+import type { Category, ConceptMemory, EntryType, MemoryType } from './types'
 
 /**
  * Autodeteccion de categoria a partir del concepto.
  * Orden de prioridad:
- *   1. Correccion aprendida para ese concepto exacto (keywordOverrides).
+ *   1. Memoria: la ultima categoria usada con ese concepto exacto en ese mismo tipo de
+ *      movimiento (keywordOverrides), si la categoria sigue existiendo.
  *   2. Palabra clave del diccionario (gana la coincidencia mas larga).
  *   3. Nombre de una categoria (sirve tambien para las categorias propias); a igual
  *      longitud que la palabra clave, gana el nombre.
@@ -111,12 +112,43 @@ function matches(normalized: string, word: string, prefix = false): boolean {
 
 export interface DetectContext {
   categories: Category[]
-  overrides: Record<string, string>
+  /** Memoria de categoria (keywordOverrides), la mas reciente al final. */
+  overrides: readonly ConceptMemory[]
 }
 
 export interface Detection {
   categoryId: string
   source: 'override' | 'keyword' | 'name' | 'fallback'
+}
+
+/** Clave unica de un recuerdo: tipo + concepto normalizado. */
+function memoryKey(type: MemoryType, concept: string): string {
+  return `${type}:${concept}`
+}
+
+/** Categoria guardada en memoria para tipo + concepto normalizado (sin comprobar que exista). */
+function findMemory(memory: readonly ConceptMemory[], type: EntryType, key: string): string | undefined {
+  // Sin repetidos (validate y rememberConcepts lo garantizan); de atras adelante por si acaso.
+  for (let i = memory.length - 1; i >= 0; i--) {
+    const m = memory[i]
+    if (m.type === type && m.concept === key) return m.categoryId
+  }
+  return undefined
+}
+
+/**
+ * Categoria recordada para un concepto, si sigue existiendo y es del tipo pedido.
+ * Un concepto usado como gasto no impone su categoria a un ingreso (y viceversa).
+ */
+export function rememberedCategory(
+  concept: string,
+  type: EntryType,
+  ctx: DetectContext,
+): string | undefined {
+  const key = normalizeConcept(concept)
+  if (!key) return undefined
+  const id = findMemory(ctx.overrides, type, key)
+  return id !== undefined && ctx.categories.some((c) => c.id === id && c.kind === type) ? id : undefined
 }
 
 export function detectCategory(concept: string, type: EntryType, ctx: DetectContext): Detection {
@@ -128,9 +160,8 @@ export function detectCategory(concept: string, type: EntryType, ctx: DetectCont
   const normalized = normalizeConcept(concept)
   if (!normalized) return { categoryId: fallback, source: 'fallback' }
 
-  // hasOwn: un concepto como "constructor" no debe leer propiedades heredadas del objeto.
-  const learned = Object.hasOwn(ctx.overrides, normalized) ? ctx.overrides[normalized] : undefined
-  if (learned && valid.has(learned)) return { categoryId: learned, source: 'override' }
+  const learned = findMemory(ctx.overrides, type, normalized)
+  if (learned !== undefined && valid.has(learned)) return { categoryId: learned, source: 'override' }
 
   let best: { id: string; len: number; source: 'keyword' | 'name' } | null = null
   for (const [catId, words] of Object.entries(KEYWORDS[type])) {
@@ -154,24 +185,66 @@ export function detectCategory(concept: string, type: EntryType, ctx: DetectCont
   return { categoryId: fallback, source: 'fallback' }
 }
 
+/** Tope de conceptos recordados. Al superarlo se olvidan los usados hace mas tiempo. */
+export const MAX_OVERRIDES = 500
+/** Longitud maxima de un concepto recordado (la misma que la de un concepto). */
+export const MAX_OVERRIDE_KEY = 200
+
 /**
- * Devuelve las correcciones aprendidas tras guardar: para cada linea corregida a mano
- * se asocia el concepto normalizado a la categoria elegida. Si la eleccion coincide
- * con lo que el diccionario ya detecta, se elimina la correccion para no acumular ruido.
+ * Deja como mucho `max` conceptos, conservando los ultimos (los usados mas recientemente).
+ * El orden es el del array, asi que no depende del texto del concepto.
  */
-export function learnOverrides(
-  overrides: Record<string, string>,
-  corrections: { concept: string; categoryId: string }[],
+export function pruneOverrides(memory: ConceptMemory[], max: number = MAX_OVERRIDES): ConceptMemory[] {
+  return memory.length <= max ? memory : memory.slice(memory.length - max)
+}
+
+/**
+ * Lista ordenada de recuerdos sin repetir tipo + concepto. `remember` mueve el recuerdo al
+ * final (el mas reciente). Lo usan la memoria al guardar, la migracion y la validacion.
+ */
+export class MemoryBuilder {
+  private map = new Map<string, ConceptMemory>()
+
+  constructor(initial: readonly ConceptMemory[] = []) {
+    for (const m of initial) this.remember(m)
+  }
+
+  remember(m: ConceptMemory): void {
+    const key = memoryKey(m.type, m.concept)
+    // delete + set: el Map conserva el orden de insercion, asi queda al final.
+    this.map.delete(key)
+    this.map.set(key, m)
+  }
+
+  /** Recuerdos en orden de uso, ya podados al tope. */
+  toArray(max: number = MAX_OVERRIDES): ConceptMemory[] {
+    return pruneOverrides([...this.map.values()], max)
+  }
+}
+
+/**
+ * Memoria de categoria por concepto. Tras guardar, cada linea registra
+ * tipo + concepto normalizado -> categoria usada, SIEMPRE (aunque coincida con la
+ * autodeteccion): la ultima eleccion gana y tiene prioridad sobre las palabras clave.
+ *
+ * - Solo se recuerdan categorias que existen y son del tipo del movimiento.
+ * - El recuerdo se mueve al final (el mas reciente). El mismo concepto con otro tipo no se toca.
+ * - Si se supera MAX_OVERRIDES se olvidan los conceptos mas antiguos.
+ */
+export function rememberConcepts(
+  overrides: ConceptMemory[],
+  lines: { concept: string; categoryId: string }[],
   type: EntryType,
   categories: Category[],
-): Record<string, string> {
-  const next = { ...overrides }
-  for (const { concept, categoryId } of corrections) {
+): ConceptMemory[] {
+  if (type === 'ahorro') return overrides
+  const valid = new Set(categories.filter((c) => c.kind === type).map((c) => c.id))
+  let next: MemoryBuilder | null = null
+  for (const { concept, categoryId } of lines) {
     const key = normalizeConcept(concept)
-    if (!key) continue
-    delete next[key]
-    const natural = detectCategory(concept, type, { categories, overrides: {} })
-    if (natural.categoryId !== categoryId) next[key] = categoryId
+    if (!key || key.length > MAX_OVERRIDE_KEY || !valid.has(categoryId)) continue
+    next ??= new MemoryBuilder(overrides)
+    next.remember({ type, concept: key, categoryId })
   }
-  return next
+  return next ? next.toArray() : overrides
 }

@@ -22,7 +22,11 @@ export interface Category {
 export interface Line {
   id: string
   concept: string
-  /** Importe en centimos, siempre positivo. El signo lo da el tipo del movimiento. */
+  /**
+   * Importe en centimos, distinto de 0.
+   * - gasto / ingreso: siempre positivo; el signo lo da el tipo del movimiento.
+   * - ahorro: positivo si se mete en la hucha, negativo si se saca (retirada).
+   */
   amountCents: number
   categoryId: string
 }
@@ -37,6 +41,21 @@ export interface Entry {
   updatedAt: string
 }
 
+/** Tipos de movimiento con memoria de categoria (la hucha no la tiene). */
+export type MemoryType = Exclude<EntryType, 'ahorro'>
+
+/**
+ * Un concepto recordado: con este tipo de movimiento y este concepto normalizado se uso
+ * esta categoria por ultima vez. La clave es tipo + concepto: "bizum" como gasto y "bizum"
+ * como ingreso son recuerdos distintos.
+ */
+export interface ConceptMemory {
+  type: MemoryType
+  /** Concepto normalizado (normalizeConcept). */
+  concept: string
+  categoryId: string
+}
+
 /** Documento JSON unico: la unica fuente de verdad de la app. */
 export interface AppData {
   version: number
@@ -44,8 +63,11 @@ export interface AppData {
   weeks: number
   goalCents: number
   categories: Category[]
-  /** concepto normalizado -> id de categoria (correcciones aprendidas) */
-  keywordOverrides: Record<string, string>
+  /**
+   * Memoria de categoria: lista ordenada por uso (la mas reciente al final), sin repetir
+   * tipo + concepto, con un tope (MAX_OVERRIDES). Al superarlo se olvidan las primeras.
+   */
+  keywordOverrides: ConceptMemory[]
   entries: Entry[]
 }
 
@@ -54,8 +76,10 @@ export interface Totals {
   gastos: number
   /** ingresos - gastos. Los aportes a la hucha NO cuentan aqui. */
   balance: number
-  /** Aportes directos a la hucha (movimientos de tipo "ahorro"). */
+  /** Hucha neta: lo metido menos lo sacado (lineas de tipo "ahorro" con su signo). */
   aportes: number
+  /** Lo sacado de la hucha, en positivo. Ya esta descontado de `aportes`. */
+  retiradas: number
   /** Ahorro total: balance + aportes. Es lo que llena los tarros y la meta. */
   ahorro: number
 }

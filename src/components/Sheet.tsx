@@ -14,7 +14,8 @@ interface SheetProps {
 /**
  * Hoja inferior sobre <dialog> nativo: foco atrapado, Escape y capa superior
  * gratis. El contenido solo se monta mientras esta abierta, asi cada apertura
- * empieza con el formulario limpio.
+ * empieza con el formulario limpio. Un elemento del contenido con `data-autofocus`
+ * recibe el foco al abrir (en lugar del boton de cerrar).
  */
 export function Sheet({ open, onClose, title, children, variant = 'sheet' }: SheetProps) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -27,6 +28,9 @@ export function Sheet({ open, onClose, title, children, variant = 'sheet' }: She
     if (open && !dialog.open) {
       setClosing(false)
       dialog.showModal()
+      // showModal enfoca el primer control (la X). Si el contenido marca un campo con
+      // data-autofocus, el foco va ahi: p. ej. el importe en las hojas de la hucha.
+      dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     } else if (!open && dialog.open) {
       dialog.close()
     }

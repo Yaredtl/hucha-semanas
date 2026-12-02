@@ -26,11 +26,13 @@ export default function App() {
   const today = useToday()
   useServiceWorkerUpdate()
 
-  if (snapshot.status === 'corrupt') return <RecoveryScreen raw={snapshot.raw} errors={snapshot.errors} />
+  if (snapshot.status === 'corrupt') {
+    return <RecoveryScreen raw={snapshot.raw} errors={snapshot.errors} kind={snapshot.kind} />
+  }
 
   const { data } = snapshot
   const week = currentWeek(data.startDate, data.weeks, today)
-  // Ahorro total: balance (ingresos - gastos) + aportes directos a la hucha.
+  // Ahorro total: balance (ingresos - gastos) + hucha (lo metido menos lo sacado).
   const saved = summarize(data.entries).ahorro
 
   const changeTab = (next: TabId) => {
@@ -47,7 +49,7 @@ export default function App() {
           <span
             ref={pillRef}
             className="pill num"
-            aria-label={`Semana ${week} de ${data.weeks}. Ahorrado ${formatEURRounded(saved)}`}
+            aria-label={`Semana ${week} de ${data.weeks}. Ahorro total ${formatEURRounded(saved)}`}
           >
             Sem {week} · {formatEURRounded(saved)}
           </span>
@@ -69,8 +71,10 @@ export default function App() {
             hidden={t.id !== tab}
           >
             {t.id === 'registro' && <RegistroView pillRef={pillRef} today={today} />}
-            {t.id === 'datos' && <DatosView onGoToRegistro={() => changeTab('registro')} />}
-            {t.id === 'resumen' && <ResumenView active={tab === 'resumen'} today={today} />}
+            {t.id === 'datos' && (
+              <DatosView onGoToRegistro={() => changeTab('registro')} today={today} pillRef={pillRef} />
+            )}
+            {t.id === 'resumen' && <ResumenView active={tab === 'resumen'} today={today} pillRef={pillRef} />}
           </section>
         ))}
       </main>

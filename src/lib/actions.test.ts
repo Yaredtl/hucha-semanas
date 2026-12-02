@@ -17,7 +17,6 @@ function sample(): AppData {
         { concept: 'Mercadona', amountCents: 2350, categoryId: 'comida' },
         { concept: 'Cine', amountCents: 900, categoryId: 'ocio' },
       ],
-      corrections: [],
     },
     new Date('2026-12-02T10:00:00.000Z'),
   )
@@ -25,7 +24,6 @@ function sample(): AppData {
     date: '2026-12-03',
     type: 'ahorro',
     lines: [{ concept: 'Cuenta', amountCents: 1000, categoryId: 'hucha' }],
-    corrections: [],
   })
   return d
 }
@@ -39,7 +37,7 @@ describe('editar una linea', () => {
       d,
       e.id,
       lineId,
-      { concept: '  Teatro ', amountCents: 1500, categoryId: 'salidas', corrected: false },
+      { concept: '  Teatro ', amountCents: 1500, categoryId: 'salidas' },
       NOW,
     )
     const edited = next.entries[0]
@@ -49,23 +47,24 @@ describe('editar una linea', () => {
     expect(validate(next).ok).toBe(true)
   })
 
-  it('aprende la correccion si la categoria se eligio a mano', () => {
+  it('al guardar recuerda la categoria usada con el concepto', () => {
     const d = sample()
+    // Al registrar ya se recordo lo usado, aunque coincidiera con la autodeteccion.
+    expect(d.keywordOverrides).toEqual([
+      { type: 'gasto', concept: 'mercadona', categoryId: 'comida' },
+      { type: 'gasto', concept: 'cine', categoryId: 'ocio' },
+    ])
     const e = d.entries[0]
     const next = updateLine(d, e.id, e.lines[0].id, {
       concept: 'Mercadona',
       amountCents: 2350,
       categoryId: 'hogar',
-      corrected: true,
     })
-    expect(next.keywordOverrides.mercadona).toBe('hogar')
-    const untouched = updateLine(d, e.id, e.lines[0].id, {
-      concept: 'Mercadona',
-      amountCents: 2350,
-      categoryId: 'hogar',
-      corrected: false,
-    })
-    expect(untouched.keywordOverrides).toEqual({})
+    // La ultima eleccion sustituye a la anterior y queda al final (la mas reciente).
+    expect(next.keywordOverrides).toEqual([
+      { type: 'gasto', concept: 'cine', categoryId: 'ocio' },
+      { type: 'gasto', concept: 'mercadona', categoryId: 'hogar' },
+    ])
   })
 
   it('en un aporte a la hucha la categoria sigue siendo Hucha', () => {
@@ -75,10 +74,10 @@ describe('editar una linea', () => {
       concept: 'Ahorro',
       amountCents: 2000,
       categoryId: 'comida',
-      corrected: true,
     })
     expect(next.entries[1].lines[0]).toMatchObject({ concept: 'Ahorro', amountCents: 2000, categoryId: 'hucha' })
-    expect(next.keywordOverrides).toEqual({})
+    // Los conceptos de la hucha no entran en la memoria de categoria.
+    expect(next.keywordOverrides).toBe(d.keywordOverrides)
     expect(validate(next).ok).toBe(true)
   })
 
@@ -92,7 +91,6 @@ describe('editar una linea', () => {
       concept: 'Cuenta',
       amountCents: 1500,
       categoryId: 'otra',
-      corrected: true,
     })
     expect(next.entries[1].lines[0].categoryId).toBe('hucha')
   })
@@ -101,16 +99,16 @@ describe('editar una linea', () => {
     const d = sample()
     const e = d.entries[0]
     const l = e.lines[0]
-    const same = { concept: ` ${l.concept} `, amountCents: l.amountCents, categoryId: l.categoryId, corrected: true }
+    const same = { concept: ` ${l.concept} `, amountCents: l.amountCents, categoryId: l.categoryId }
     expect(updateLine(d, e.id, l.id, same, NOW)).toBe(d)
     const h = d.entries[1]
-    const aporte = { concept: h.lines[0].concept, amountCents: h.lines[0].amountCents, categoryId: 'comida', corrected: true }
+    const aporte = { concept: h.lines[0].concept, amountCents: h.lines[0].amountCents, categoryId: 'comida' }
     expect(updateLine(d, h.id, h.lines[0].id, aporte, NOW)).toBe(d)
   })
 
   it('ids inexistentes: no cambia nada', () => {
     const d = sample()
-    const edit = { concept: 'x', amountCents: 1, categoryId: 'comida', corrected: false }
+    const edit = { concept: 'x', amountCents: 1, categoryId: 'comida' }
     expect(updateLine(d, 'nope', 'nope', edit)).toBe(d)
     expect(updateLine(d, d.entries[0].id, 'nope', edit)).toBe(d)
   })
@@ -162,7 +160,6 @@ describe('deshacer el borrado de una linea', () => {
         { concept: 'Cine', amountCents: 900, categoryId: 'ocio' },
         { concept: 'Leche', amountCents: 120, categoryId: 'comida' },
       ],
-      corrections: [],
     })
     const e = d.entries[0]
     const removed = e.lines[1]
@@ -172,7 +169,6 @@ describe('deshacer el borrado de una linea', () => {
       concept: 'Leche entera',
       amountCents: 135,
       categoryId: 'comida',
-      corrected: false,
     })
     const back = restoreLine(edited, e.id, removed, 1, NOW)
     const lines = back.entries[0].lines

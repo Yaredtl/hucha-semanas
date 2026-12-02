@@ -1,10 +1,10 @@
 import { Minus, PiggyBank, Plus, Trash, X, type Icon } from '@phosphor-icons/react'
 import { useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { addEntry, updateEntry, type EntryDraft } from '../lib/actions'
-import { detectCategory } from '../lib/categorize'
+import { ADJUST_CONCEPT, addEntry, updateEntry, type EntryDraft } from '../lib/actions'
+import { detectCategory, normalizeConcept } from '../lib/categorize'
 import { clampToRange, currentWeek, suggestDayForWeek, todayISO, weekOf } from '../lib/dates'
-import { centsToInput, formatEUR, MAX_CENTS, parseAmount } from '../lib/money'
+import { centsToInput, formatEUR, MAX_CENTS, parseAmount, parseSignedAmount } from '../lib/money'
 import { LIMITS, newId } from '../lib/storage'
 import type { Category, Entry, EntryType } from '../lib/types'
 import { commit, useAppData } from '../state/store'
@@ -12,6 +12,7 @@ import { useUI } from '../state/ui'
 import { CategoryEditor } from './CategoryEditor'
 import { CategoryGrid } from './CategoryGrid'
 import { DateFields } from './DateFields'
+import { DirectionToggle, type HuchaDirection } from './DirectionToggle'
 import { Sheet } from './Sheet'
 
 interface DraftLine {
@@ -33,8 +34,15 @@ interface DraftLine {
 export interface SavedInfo {
   week: number
   type: EntryType
+  /** Movimiento de hucha que saca dinero (total negativo). */
+  withdrawal: boolean
   button: HTMLElement | null
 }
+
+/** Cuantas sugerencias de concepto se ensenan a la vez. */
+const MAX_SUGGESTIONS = 6
+/** Los ajustes de saldo los crea la app: no se sugieren como concepto. */
+const ADJUST_KEY = normalizeConcept(ADJUST_CONCEPT)
 
 interface EntryFormProps {
   mode: 'create' | 'edit'
@@ -63,6 +71,12 @@ const CONCEPT_PLACEHOLDER: Record<EntryType, string> = {
   ahorro: 'Cuenta ahorro, lo que sobró...',
 }
 
+/** Texto del importe al editar: en la hucha, una linea de signo contrario al movimiento lleva "−". */
+function amountToInput(cents: number, sign: 1 | -1): string {
+  const text = centsToInput(Math.abs(cents))
+  return Math.sign(cents) === sign ? text : `−${text}`
+}
+
 export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete }: EntryFormProps) {
   const data = useAppData()
   const { toast } = useUI()
@@ -74,6 +88,11 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
     detectCategory(concept, type, { categories: data.categories, overrides: data.keywordOverrides }).categoryId
 
   const [type, setType] = useState<EntryType>(initial?.type ?? 'gasto')
+  // Meter / Sacar (solo hucha). Al editar, lo decide el signo del total guardado.
+  const [direction, setDirection] = useState<HuchaDirection>(() =>
+    initial?.type === 'ahorro' && initial.lines.reduce((s, l) => s + l.amountCents, 0) < 0 ? 'out' : 'in',
+  )
+  const sign: 1 | -1 = type === 'ahorro' && direction === 'out' ? -1 : 1
   /** Dia sugerido para "hoy": el propio hoy si cae en el reto, o el extremo mas cercano. */
   const suggestedDate = (day: string) =>
     suggestDayForWeek(
@@ -103,7 +122,8 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
       ? initial.lines.map((l) => ({
           key: l.id,
           concept: l.concept,
-          amountText: centsToInput(l.amountCents),
+          amountText:
+            initial.type === 'ahorro' ? amountToInput(l.amountCents, sign) : centsToInput(l.amountCents),
           categoryId: l.categoryId,
           // Al editar se respeta la categoria guardada salvo que cambie el concepto.
           manual: l.categoryId !== detect(l.concept, initial.type),
@@ -130,14 +150,36 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
     return byId.get(detect(l.concept, type))!
   }
 
-  const totalCents = lines.reduce((sum, l) => sum + (parseAmount(l.amountText) ?? 0), 0)
+  /** Importe de una linea ya con su signo. En gasto e ingreso no se admite "-". */
+  const lineCents = (text: string): number | null => {
+    if (!isHucha) return parseAmount(text)
+    const cents = parseSignedAmount(text)
+    return cents === null ? null : cents * sign
+  }
+
+  const totalCents = lines.reduce((sum, l) => sum + (lineCents(l.amountText) ?? 0), 0)
   const week = weekOf(date, data.startDate, data.weeks) ?? 1
 
+  /** Conceptos ya usados con este tipo, el mas reciente primero y sin repetir (por concepto normalizado). */
   const pastConcepts = useMemo(() => {
-    const set = new Set<string>()
-    for (const e of data.entries) if (e.type === type) for (const l of e.lines) if (l.concept) set.add(l.concept)
-    return [...set].slice(-60)
+    const seen = new Map<string, string>()
+    const recent = [...data.entries].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    for (const e of recent) {
+      if (e.type !== type) continue
+      for (const l of e.lines) {
+        const key = normalizeConcept(l.concept)
+        if (key && key !== ADJUST_KEY && !seen.has(key)) seen.set(key, l.concept.trim())
+      }
+    }
+    return [...seen].map(([key, text]) => ({ key, text }))
   }, [data.entries, type])
+
+  /** Sugerencias para la linea activa: recientes si esta vacia; si no, las que empiezan igual (por palabra). */
+  const suggestionsFor = (concept: string) => {
+    const q = normalizeConcept(concept)
+    const list = q ? pastConcepts.filter((c) => c.key !== q && ` ${c.key}`.includes(` ${q}`)) : pastConcepts
+    return list.slice(0, MAX_SUGGESTIONS)
+  }
 
   /* ---------------------------------------------------------------- cambios */
 
@@ -153,6 +195,14 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
         return { ...l, concept, manual, inherited: false, categoryId: manual ? l.categoryId : detect(concept, type) }
       }),
     )
+  }
+
+  /** Elige un concepto sugerido: lo escribe (con su categoria recordada) y pasa al importe. */
+  const pickSuggestion = (key: string, concept: string) => {
+    // Elegir una sugerencia es elegir su categoria recordada: se descarta la eleccion manual previa.
+    patchLine(key, { manual: false, inherited: false })
+    changeConcept(key, concept)
+    document.getElementById(`${formId}-${key}-a`)?.focus()
   }
 
   const changeType = (next: EntryType) => {
@@ -200,12 +250,12 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
     for (const l of lines) {
       const empty = !l.concept.trim() && !l.amountText.trim()
       if (empty) continue
-      const cents = parseAmount(l.amountText)
-      if (cents === null || cents <= 0) {
+      const cents = lineCents(l.amountText)
+      if (cents === null || cents === 0 || (!isHucha && cents < 0)) {
         nextErrors[l.key] = l.amountText.trim() ? 'Ese importe no es válido.' : 'Falta el importe.'
         continue
       }
-      if (cents > MAX_CENTS) {
+      if (Math.abs(cents) > MAX_CENTS) {
         nextErrors[l.key] = `Máximo ${MAX_EUROS_LABEL}.`
         continue
       }
@@ -228,21 +278,19 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
       date,
       type,
       lines: valid.map((v) => ({ concept: v.line.concept.trim(), amountCents: v.cents, categoryId: v.categoryId })),
-      corrections: isHucha
-        ? []
-        : valid
-            .filter((v) => v.line.manual && v.line.concept.trim())
-            .map((v) => ({ concept: v.line.concept, categoryId: v.categoryId })),
     }
+    const withdrawal = isHucha && valid.reduce((s, v) => s + v.cents, 0) < 0
     const result = commit((d) => (mode === 'edit' && initial ? updateEntry(d, initial.id, draft) : addEntry(d, draft)))
     if (!result.ok) {
       toast(result.error, { tone: 'error' })
       return
     }
-    onSaved?.({ week, type, button: saveRef.current })
+    onSaved?.({ week, type, withdrawal, button: saveRef.current })
     if (mode === 'create') {
       const fresh = emptyLine(detect('', type))
       setLines([fresh])
+      // Tras sacar dinero, el siguiente movimiento vuelve a "Meter" (lo habitual).
+      setDirection('in')
       setActiveKey(fresh.key)
     }
   }
@@ -267,15 +315,19 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
           ))}
         </div>
         {isHucha && (
-          <p className="hint hint--hucha">
-            Dinero que pasas directamente a tu cuenta de ahorro. No cuenta como ingreso ni como gasto, pero llena el
-            tarro de la semana.
-          </p>
+          <>
+            <DirectionToggle value={direction} onChange={setDirection} />
+            <p className="hint hint--hucha">
+              {direction === 'in'
+                ? 'Dinero que pasas a tu cuenta de ahorro. No cuenta como ingreso ni como gasto, pero llena el tarro de la semana.'
+                : 'Dinero que sacas de tu cuenta de ahorro. Resta de la hucha y vacía el tarro de la semana (como mucho hasta 0).'}
+            </p>
+          </>
         )}
 
         <DateFields date={date} onChange={changeDate} startDate={data.startDate} weeks={data.weeks} />
 
-        <div className="ticket" data-kind={type}>
+        <div className="ticket" data-kind={type} data-out={sign < 0 || undefined}>
           <ol className="ticket__lines" aria-label="Líneas de importe">
             {lines.map((l, i) => {
               const cat = resolveCategory(l)
@@ -302,7 +354,6 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
                       autoCapitalize="sentences"
                       maxLength={LIMITS.text}
                       enterKeyHint="next"
-                      list={`${formId}-concepts`}
                       onFocus={() => setActiveKey(l.key)}
                       onChange={(e) => changeConcept(l.key, e.target.value)}
                       onKeyDown={(e) => {
@@ -371,6 +422,15 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
                     </p>
                   )}
 
+                  {active && (
+                    <ConceptSuggestions
+                      items={suggestionsFor(l.concept)}
+                      lineNumber={i + 1}
+                      colorOf={(concept) => (isHucha ? undefined : byId.get(detect(concept, type))?.color)}
+                      onPick={(concept) => pickSuggestion(l.key, concept)}
+                    />
+                  )}
+
                   {active && !isHucha && (
                     <div id={gridId} className="line__cats">
                       <CategoryGrid
@@ -407,12 +467,6 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
           </div>
         </div>
 
-        <datalist id={`${formId}-concepts`}>
-          {pastConcepts.map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-
         {formError && (
           <p className="field-error field-error--form" id={`${formId}-err`} role="alert">
             {formError}
@@ -426,7 +480,7 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
             </button>
           )}
           <button ref={saveRef} type="submit" className="btn btn--primary btn--save">
-            {mode === 'create' ? 'Guardar en la hucha' : 'Guardar cambios'}
+            {mode === 'edit' ? 'Guardar cambios' : sign < 0 ? 'Sacar de la hucha' : 'Guardar en la hucha'}
           </button>
         </div>
       </form>
@@ -441,5 +495,35 @@ export function EntryForm({ mode, initial, today = todayISO(), onSaved, onDelete
         />
       </Sheet>
     </>
+  )
+}
+
+/* ---------------------------------------------------------------- piezas */
+
+interface ConceptSuggestionsProps {
+  items: { key: string; text: string }[]
+  lineNumber: number
+  /** Color de la categoria recordada para el concepto (sin color en la hucha). */
+  colorOf: (concept: string) => string | undefined
+  onPick: (concept: string) => void
+}
+
+/** Conceptos ya usados: al tocar uno se escribe con su categoria recordada. */
+function ConceptSuggestions({ items, lineNumber, colorOf, onPick }: ConceptSuggestionsProps) {
+  if (items.length === 0) return null
+  return (
+    <ul className="suggest" aria-label={`Conceptos usados antes, línea ${lineNumber}`}>
+      {items.map((c) => {
+        const color = colorOf(c.text)
+        return (
+          <li key={c.key}>
+            <button type="button" className="suggest__chip" onClick={() => onPick(c.text)}>
+              {color && <i className="suggest__dot" style={{ background: color }} aria-hidden="true" />}
+              {c.text}
+            </button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

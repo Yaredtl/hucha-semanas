@@ -27,7 +27,10 @@ export interface LineRow {
   importeCents: number
 }
 
-/** Una fila por linea de importe, en orden cronologico. Importe con signo (gasto negativo; ingreso y hucha positivos). */
+/**
+ * Una fila por linea de importe, en orden cronologico. Importe con signo:
+ * gasto negativo, ingreso positivo, hucha positiva al meter y negativa al sacar.
+ */
 export function lineRows(data: AppData): LineRow[] {
   const cats = new Map(data.categories.map((c) => [c.id, c.name]))
   return sortEntries(data.entries)
@@ -136,8 +139,10 @@ export function buildSheets(data: AppData): SheetSpec[] {
     row(text('Ingresos'), eur(all.ingresos)),
     row(text('Gastos'), eur(all.gastos)),
     row(text('Balance (ingresos − gastos)'), eur(all.balance)),
-    row(text('Aportes a la hucha'), eur(all.aportes)),
-    row(text('Ahorro total'), eur(progress.savedCents)),
+    row(text('Metido en la hucha'), eur(all.aportes + all.retiradas)),
+    row(text('Sacado de la hucha'), eur(-all.retiradas)),
+    row(text('Hucha (neto)'), eur(all.aportes)),
+    row(text('Ahorro total (balance + hucha)'), eur(progress.savedCents)),
     row(text('Progreso'), { value: progress.goalCents > 0 ? progress.savedCents / progress.goalCents : 0, type: Number, format: PCT_FORMAT }),
     blank,
     row(title('Gastos por categoría')),
@@ -152,7 +157,7 @@ export function buildSheets(data: AppData): SheetSpec[] {
       row(text(t.category.name), num(t.lines), eur(t.totalCents)),
     ),
     blank,
-    row(title('Aportes a la hucha')),
+    row(title('Hucha (neto)')),
     row(h('Categoría'), h('Líneas'), h('Total')),
     ...totalsByCategory(data.entries, data.categories, 'ahorro').map((t) =>
       row(text(t.category.name), num(t.lines), eur(t.totalCents)),

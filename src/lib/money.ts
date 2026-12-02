@@ -33,6 +33,20 @@ export function formatEURRounded(cents: number): string {
   return minus(eurRound.format(Math.round(cents / 100)))
 }
 
+const compact = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 })
+
+/**
+ * Cifra compacta para tablas estrechas: euros redondeados, sin simbolo ni decimales.
+ * "1.234", "−30", "0". El simbolo va en la cabecera de la tabla.
+ */
+export function formatCompact(cents: number): string {
+  // Redondeo simetrico: -2,50 -> -3 igual que 2,50 -> 3 (Math.round redondearia -2,5 a -2).
+  const x = cents / 100
+  const euros = Math.sign(x) * Math.round(Math.abs(x))
+  // Object.is evita el "-0" que dejaria un importe como -0,40 € al redondear.
+  return minus(compact.format(Object.is(euros, -0) ? 0 : euros))
+}
+
 /** "12,50" sin simbolo, para rellenar un campo de texto al editar. */
 export function centsToInput(cents: number): string {
   return plain.format(cents / 100).replace(/\./g, '')
@@ -66,6 +80,18 @@ export function parseAmount(input: string): number | null {
   const value = Number(s)
   if (!Number.isFinite(value)) return null
   return Math.round(value * 100)
+}
+
+/**
+ * Como parseAmount, pero admite un signo menos delante ("-12,50", "−12,50").
+ * Solo lo usan los aportes a la hucha, que pueden ser retiradas.
+ */
+export function parseSignedAmount(input: string): number | null {
+  const s = input.trim()
+  const negative = /^[-−]/.test(s)
+  const cents = parseAmount(negative ? s.slice(1) : s)
+  if (cents === null) return null
+  return negative ? -cents : cents
 }
 
 /** Numero en euros para CSV en formato espanol: "1234,50" o "-12,00". */

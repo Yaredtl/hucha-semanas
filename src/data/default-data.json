@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "startDate": "2026-12-01",
   "weeks": 20,
   "goalCents": 30000,
@@ -17,6 +17,6 @@
     { "id": "regalo", "name": "Regalo", "color": "#F2A7C3", "kind": "ingreso", "builtin": true },
     { "id": "hucha", "name": "Hucha", "color": "#F2C14E", "kind": "ahorro", "builtin": true }
   ],
-  "keywordOverrides": {},
+  "keywordOverrides": [],
   "entries": []
 }

@@ -14,10 +14,16 @@ export function RegistroView({ pillRef, today }: RegistroViewProps) {
     <EntryForm
       mode="create"
       today={today}
-      onSaved={({ week, type, button }) => {
-        // La moneda vuela a la pastilla de la semana para todos los tipos, tambien los aportes.
-        void flyCoin(button, pillRef.current)
-        toast(type === 'ahorro' ? `A la hucha de la semana ${week}` : `Guardado en la semana ${week}`)
+      onSaved={({ week, type, withdrawal, button }) => {
+        // La moneda vuela a la pastilla de la semana para todos los tipos; al sacar de la hucha, sale de ella.
+        void (withdrawal ? flyCoin(pillRef.current, button) : flyCoin(button, pillRef.current))
+        toast(
+          type !== 'ahorro'
+            ? `Guardado en la semana ${week}`
+            : withdrawal
+              ? `Sacado de la hucha (semana ${week})`
+              : `A la hucha de la semana ${week}`,
+        )
       }}
     />
   )

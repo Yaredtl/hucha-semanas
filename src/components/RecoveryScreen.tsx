@@ -1,31 +1,65 @@
-import { Warning } from '@phosphor-icons/react'
+import { ArrowClockwise, Warning } from '@phosphor-icons/react'
 import { useRef, useState } from 'react'
 import { deliverFile } from '../lib/export'
-import { MAX_IMPORT_BYTES, parseImport } from '../lib/storage'
+import { MAX_IMPORT_BYTES, parseImport, type ErrorKind } from '../lib/storage'
 import { backupCurrentCorrupt, replaceAll, resetAfterCorruption } from '../state/store'
 import { useUI } from '../state/ui'
 
 interface RecoveryScreenProps {
   raw: string
   errors: string[]
+  kind: ErrorKind
 }
 
 /**
- * Se muestra si el JSON guardado no supera la validacion. No se toca nada
- * hasta que la persona elige: descargar lo que hay, importar una copia o empezar de cero.
+ * Se muestra si el JSON guardado no se puede leer. No se toca nada hasta que la persona elige.
+ * - Datos de una version mas nueva de la app: no estan danados, esta pestana es la antigua.
+ *   Solo se ofrece recargar (y descargar una copia); nunca empezar de cero.
+ * - Datos danados: descargar lo que hay, importar una copia o empezar de cero.
  */
-export function RecoveryScreen({ raw, errors }: RecoveryScreenProps) {
-  const { confirm, toast } = useUI()
-  const fileRef = useRef<HTMLInputElement>(null)
-  const [importErrors, setImportErrors] = useState<string[] | null>(null)
+export function RecoveryScreen({ raw, errors, kind }: RecoveryScreenProps) {
+  return kind === 'newer-version' ? <OutdatedScreen raw={raw} /> : <CorruptScreen raw={raw} errors={errors} />
+}
 
-  const download = async () => {
+/** Descarga el contenido guardado tal cual, como copia de seguridad. */
+function useDownload(raw: string, prefix: string) {
+  const { toast } = useUI()
+  return async () => {
     try {
-      await deliverFile(new Blob([raw], { type: 'application/json' }), `hucha-semanas-danado-${Date.now()}.json`)
+      await deliverFile(new Blob([raw], { type: 'application/json' }), `${prefix}-${Date.now()}.json`)
     } catch {
       toast('No se pudo descargar el contenido.', { tone: 'error' })
     }
   }
+}
+
+function OutdatedScreen({ raw }: { raw: string }) {
+  const download = useDownload(raw, 'hucha-semanas')
+  return (
+    <main className="recovery">
+      <ArrowClockwise size={40} weight="duotone" aria-hidden="true" />
+      <h1>Esta pestaña tiene una versión antigua de la app</h1>
+      <p>
+        Tus datos se guardaron con una versión más nueva (por ejemplo, desde otra pestaña ya actualizada). Están bien:
+        recarga para usar la versión nueva. No se ha borrado ni sobrescrito nada.
+      </p>
+      <div className="recovery__actions">
+        <button type="button" className="btn btn--primary btn--block" onClick={() => location.reload()}>
+          Recargar
+        </button>
+        <button type="button" className="btn btn--ghost btn--block" onClick={download}>
+          Descargar el contenido actual
+        </button>
+      </div>
+    </main>
+  )
+}
+
+function CorruptScreen({ raw, errors }: Omit<RecoveryScreenProps, 'kind'>) {
+  const { confirm, toast } = useUI()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [importErrors, setImportErrors] = useState<string[] | null>(null)
+  const download = useDownload(raw, 'hucha-semanas-danado')
 
   const importFile = async (file: File | undefined) => {
     if (!file) return

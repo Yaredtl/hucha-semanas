@@ -1,6 +1,8 @@
-import { FALLBACK_CATEGORY, learnOverrides, normalizeConcept } from './categorize'
+import { FALLBACK_CATEGORY, normalizeConcept, rememberConcepts } from './categorize'
+import { MAX_CENTS } from './money'
 import { newId } from './storage'
-import type { AppData, Category, Entry, EntryType, Line } from './types'
+import { summarize } from './totals'
+import type { AppData, Category, ConceptMemory, Entry, EntryType, Line } from './types'
 
 /**
  * Transformaciones puras del documento: reciben el documento y devuelven uno nuevo.
@@ -10,13 +12,13 @@ import type { AppData, Category, Entry, EntryType, Line } from './types'
 export interface EntryDraft {
   date: string
   type: EntryType
+  /** En la hucha el importe lleva signo (negativo = retirada); en gasto e ingreso es positivo. */
   lines: Omit<Line, 'id'>[]
-  /** Lineas cuya categoria se eligio a mano, para aprender la correccion. */
-  corrections: { concept: string; categoryId: string }[]
 }
 
-function withLearned(data: AppData, draft: EntryDraft): Record<string, string> {
-  return learnOverrides(data.keywordOverrides, draft.corrections, draft.type, data.categories)
+/** Al guardar se recuerda la categoria de cada concepto (memoria de categoria). */
+function withLearned(data: AppData, draft: EntryDraft): ConceptMemory[] {
+  return rememberConcepts(data.keywordOverrides, draft.lines, draft.type, data.categories)
 }
 
 export function addEntry(data: AppData, draft: EntryDraft, now: Date = new Date()): AppData {
@@ -121,15 +123,15 @@ export function restoreLine(
 
 export interface LineEdit {
   concept: string
+  /** Con signo en la hucha (negativo = retirada). */
   amountCents: number
   categoryId: string
-  /** La categoria se eligio a mano: se aprende la correccion para ese concepto. */
-  corrected: boolean
 }
 
 /**
  * Edita una linea dentro de su movimiento. La linea conserva su id.
  * En los aportes a la hucha la categoria es siempre la integrada (se ignora la recibida).
+ * Al guardar se recuerda concepto -> categoria (memoria de categoria).
  * Si la edicion no cambia nada devuelve el mismo `data` (sin tocar updatedAt).
  */
 export function updateLine(
@@ -146,10 +148,7 @@ export function updateLine(
     entry.type === 'ahorro' ? (fallbackCategoryId(data, 'ahorro') ?? line.categoryId) : edit.categoryId
   const concept = edit.concept.trim()
   if (concept === line.concept && edit.amountCents === line.amountCents && categoryId === line.categoryId) return data
-  const keywordOverrides =
-    edit.corrected && concept && entry.type !== 'ahorro'
-      ? learnOverrides(data.keywordOverrides, [{ concept, categoryId }], entry.type, data.categories)
-      : data.keywordOverrides
+  const keywordOverrides = rememberConcepts(data.keywordOverrides, [{ concept, categoryId }], entry.type, data.categories)
   return {
     ...data,
     keywordOverrides,
@@ -176,6 +175,49 @@ export function deleteLine(data: AppData, entryId: string, lineId: string, now: 
       e.id === entryId ? { ...e, lines: e.lines.filter((l) => l.id !== lineId), updatedAt: now.toISOString() } : e,
     ),
   }
+}
+
+/* ---------------------------------------------------------------- hucha */
+
+export const HUCHA_CONCEPT_IN = 'Aporte a la hucha'
+export const HUCHA_CONCEPT_OUT = 'Retirada de la hucha'
+export const ADJUST_CONCEPT = 'Ajuste de saldo'
+
+export interface HuchaMovement {
+  date: string
+  concept: string
+  /** Con signo: positivo mete dinero en la hucha, negativo lo saca. Distinto de 0. */
+  amountCents: number
+}
+
+/**
+ * Mete o saca dinero de la hucha: crea un movimiento "ahorro" de una linea.
+ * Devuelve `data` sin cambios si el importe es 0, no es entero o supera el maximo.
+ */
+export function addHuchaMovement(data: AppData, move: HuchaMovement, now: Date = new Date()): AppData {
+  const { amountCents } = move
+  if (!Number.isInteger(amountCents) || amountCents === 0 || Math.abs(amountCents) > MAX_CENTS) return data
+  const categoryId = fallbackCategoryId(data, 'ahorro')
+  if (!categoryId) return data
+  return addEntry(
+    data,
+    { date: move.date, type: 'ahorro', lines: [{ concept: move.concept.trim(), amountCents, categoryId }] },
+    now,
+  )
+}
+
+/** Diferencia entre lo que la persona tiene ahorrado de verdad y el ahorro total de la app. */
+export function adjustmentFor(data: AppData, actualCents: number): number {
+  return Math.round(actualCents) - summarize(data.entries).ahorro
+}
+
+/**
+ * Ajustar saldo: crea un movimiento "ahorro" "Ajuste de saldo" por la diferencia (positiva
+ * o negativa), asi el ahorro total cuadra con la cuenta real y el historial queda coherente.
+ * Si ya cuadra (diferencia 0) devuelve el mismo `data`.
+ */
+export function adjustBalance(data: AppData, actualCents: number, date: string, now: Date = new Date()): AppData {
+  return addHuchaMovement(data, { date, concept: ADJUST_CONCEPT, amountCents: adjustmentFor(data, actualCents) }, now)
 }
 
 export function setGoal(data: AppData, goalCents: number): AppData {
@@ -234,13 +276,10 @@ export function deleteCategory(data: AppData, id: string): AppData {
   const category = data.categories.find((c) => c.id === id)
   if (!category || !canDeleteCategory(data, category)) return data
   const target = reassignTarget(data, category)!
-  const overrides = Object.fromEntries(
-    Object.entries(data.keywordOverrides).filter(([, catId]) => catId !== id),
-  )
   return {
     ...data,
     categories: data.categories.filter((c) => c.id !== id),
-    keywordOverrides: overrides,
+    keywordOverrides: data.keywordOverrides.filter((m) => m.categoryId !== id),
     entries: data.entries.map((e) => ({
       ...e,
       lines: e.lines.map((l) => (l.categoryId === id ? { ...l, categoryId: target.id } : l)),

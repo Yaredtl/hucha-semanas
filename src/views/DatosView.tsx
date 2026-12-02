@@ -1,7 +1,8 @@
 import { Funnel, Tray } from '@phosphor-icons/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { EntryForm } from '../components/EntryForm'
 import { EntryGroup, EntryRow } from '../components/EntryRows'
+import { HuchaButton } from '../components/HuchaSheets'
 import { Sheet } from '../components/Sheet'
 import { SelectField } from '../components/SelectField'
 import { deleteEntry, deleteLine, restoreEntry, restoreLine, updateLine, type LineEdit } from '../lib/actions'
@@ -33,9 +34,11 @@ const TYPE_FILTERS: { type: EntryType | null; label: string }[] = [
 
 interface DatosViewProps {
   onGoToRegistro: () => void
+  today: string
+  pillRef: RefObject<HTMLElement | null>
 }
 
-export function DatosView({ onGoToRegistro }: DatosViewProps) {
+export function DatosView({ onGoToRegistro, today, pillRef }: DatosViewProps) {
   const data = useAppData()
   const { toast, confirm } = useUI()
   const { startDate, weeks } = data
@@ -266,6 +269,16 @@ export function DatosView({ onGoToRegistro }: DatosViewProps) {
         </button>
       )}
 
+      {/* Totales de lo filtrado: el Ahorro total (balance + hucha) manda; el resto es desglose. */}
+      <section className="kpi-total" aria-label={hasFilter ? 'Totales con los filtros actuales' : 'Totales'}>
+        <dl>
+          <dt>{hasFilter ? 'Ahorro (filtrado)' : 'Ahorro total'}</dt>
+          <dd className="num" data-negative={totals.ahorro < 0 || undefined}>
+            {formatEUR(totals.ahorro)}
+          </dd>
+        </dl>
+        <HuchaButton today={today} pillRef={pillRef} tone="ink" />
+      </section>
       <dl className="kpis">
         <div>
           <dt>Ingresos</dt>
@@ -276,12 +289,12 @@ export function DatosView({ onGoToRegistro }: DatosViewProps) {
           <dd className="num tone-gasto">{formatEUR(totals.gastos)}</dd>
         </div>
         <div>
-          <dt>Hucha</dt>
-          <dd className="num tone-ahorro">{formatEUR(totals.aportes)}</dd>
-        </div>
-        <div className="kpis__balance">
           <dt>Balance</dt>
           <dd className="num">{formatEURSigned(totals.balance)}</dd>
+        </div>
+        <div>
+          <dt>Hucha</dt>
+          <dd className={`num ${totals.aportes < 0 ? 'tone-retirada' : 'tone-ahorro'}`}>{formatEUR(totals.aportes)}</dd>
         </div>
       </dl>
 

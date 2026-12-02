@@ -76,16 +76,15 @@ function add(d: AppData, date: string, type: EntryType, lines: [string, number, 
     date,
     type,
     lines: lines.map(([concept, amountCents, categoryId]) => ({ concept, amountCents, categoryId })),
-    corrections: [],
   })
 }
 
 /* ---------------------------------------------------------------- migracion */
 
 describe('migracion v1 -> v2', () => {
-  it('la version actual es la 2', () => {
-    expect(CURRENT_VERSION).toBe(2)
-    expect(seed.version).toBe(2)
+  it('la version actual es la 3', () => {
+    expect(CURRENT_VERSION).toBe(3)
+    expect(seed.version).toBe(3)
   })
 
   it('añade la categoria Hucha y conserva todo lo demas', () => {
@@ -93,12 +92,18 @@ describe('migracion v1 -> v2', () => {
     const r = parseDocument(JSON.stringify(old))
     expect(r.ok).toBe(true)
     if (!r.ok) return
-    expect(r.data.version).toBe(2)
+    expect(r.data.version).toBe(3)
     expect(r.data.categories).toHaveLength(old.categories.length + 1)
     expect(r.data.categories.find((c) => c.kind === 'ahorro')).toEqual(HUCHA_CATEGORY)
     // Movimientos, lineas, correcciones, meta y fechas intactos.
     expect(r.data.entries).toEqual(old.entries)
-    expect(r.data.keywordOverrides).toEqual(old.keywordOverrides)
+    // Las correcciones se conservan (con el tipo de su categoria); la v3 anade a la memoria lo
+    // usado en los movimientos, del mas antiguo al mas reciente.
+    expect(r.data.keywordOverrides).toEqual([
+      { type: 'gasto', concept: 'mercadona', categoryId: 'hogar' },
+      { type: 'gasto', concept: 'pan', categoryId: 'comida' },
+      { type: 'ingreso', concept: 'nomina', categoryId: 'sueldo' },
+    ])
     expect(r.data.goalCents).toBe(old.goalCents)
     expect(r.data.startDate).toBe(old.startDate)
   })
@@ -133,7 +138,7 @@ describe('migracion v1 -> v2', () => {
     expect(hucha).toHaveLength(1)
     expect(hucha[0].id).toBe('hucha-2')
     // Aun asi, los aportes caen en la categoria de ahorro existente.
-    expect(detectCategory('lo que sobre', 'ahorro', { categories: r.data.categories, overrides: {} }).categoryId).toBe(
+    expect(detectCategory('lo que sobre', 'ahorro', { categories: r.data.categories, overrides: [] }).categoryId).toBe(
       'hucha-2',
     )
   })
@@ -228,6 +233,7 @@ describe('totales con aportes a la hucha', () => {
       gastos: 2000,
       balance: 48000,
       aportes: 4500,
+      retiradas: 0,
       ahorro: 52500,
     })
   })
@@ -297,7 +303,7 @@ describe('exportar aportes', () => {
     expect(flat(registro.data)).toContain('"Hucha"')
     expect(flat(base.data)).toContain('"Hucha"')
     const aportes = resumen.data.find(
-      (row) => row[0] && typeof row[0] === 'object' && 'value' in row[0] && row[0].value === 'Aportes a la hucha',
+      (row) => row[0] && typeof row[0] === 'object' && 'value' in row[0] && row[0].value === 'Hucha (neto)',
     )!
     expect(aportes[1]).toMatchObject({ value: 30 })
     const header = resumen.data.find((row) => JSON.stringify(row).includes('"Semana"'))!

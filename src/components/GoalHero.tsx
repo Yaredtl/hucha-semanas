@@ -1,17 +1,23 @@
-import { useId, useState } from 'react'
+import { useId, useState, type RefObject } from 'react'
 import { setGoal } from '../lib/actions'
 import { centsToInput, formatEUR, formatEURSigned, MAX_CENTS, parseAmount } from '../lib/money'
 import type { Progress } from '../lib/totals'
 import { commit } from '../state/store'
+import { AdjustButton, HuchaButton } from './HuchaSheets'
 
 interface GoalHeroProps {
   progress: Progress
   weeks: number
   active: boolean
+  today: string
+  pillRef: RefObject<HTMLElement | null>
 }
 
-/** Ahorrado frente a la meta. La meta se guarda al escribir: progreso y tarros cambian al momento. */
-export function GoalHero({ progress, weeks, active }: GoalHeroProps) {
+/**
+ * Ahorro total frente a la meta, con accesos rapidos para meter/sacar dinero de la hucha
+ * y para ajustar el total a la cuenta real. La meta se guarda al escribir.
+ */
+export function GoalHero({ progress, weeks, active, today, pillRef }: GoalHeroProps) {
   const inputId = useId()
   const hintId = useId()
   const [text, setText] = useState(() => centsToInput(progress.goalCents))
@@ -23,6 +29,8 @@ export function GoalHero({ progress, weeks, active }: GoalHeroProps) {
   }
   // Error de guardado (p. ej. sin espacio): se muestra en el campo, no como aviso en cada tecla.
   const [saveError, setSaveError] = useState<string | null>(null)
+  // Con ahorro negativo el progreso es 0 %: nunca "-12%".
+  const percent = Math.max(0, progress.percent)
   const parsed = parseAmount(text)
   const tooBig = parsed !== null && parsed > MAX_CENTS
   const invalid = text.trim() !== '' && (parsed === null || parsed <= 0 || tooBig)
@@ -47,14 +55,14 @@ export function GoalHero({ progress, weeks, active }: GoalHeroProps) {
       <div className="hero__top">
         <div>
           <h2 className="label" id="resumen-ahorrado">
-            Ahorrado
+            Ahorro total
           </h2>
           <p className="hero__saved num" data-negative={progress.savedCents < 0 || undefined}>
             {formatEUR(progress.savedCents)}
           </p>
         </div>
-        <p className="hero__pct num" aria-label={`${progress.percent} por ciento de la meta`}>
-          {progress.percent}%
+        <p className="hero__pct num" aria-label={`${percent} por ciento de la meta`}>
+          {percent}%
         </p>
       </div>
 
@@ -69,15 +77,22 @@ export function GoalHero({ progress, weeks, active }: GoalHeroProps) {
         <span style={{ transform: `scaleX(${active ? progress.ratio : 0})` }} />
       </div>
 
-      {/* Desglose: el balance no incluye los aportes; el ahorro total si. */}
+      <div className="hero__actions">
+        <HuchaButton today={today} pillRef={pillRef} />
+        <AdjustButton today={today} pillRef={pillRef} />
+      </div>
+
+      {/* Desglose: el balance no incluye la hucha; el ahorro total si. */}
       <dl className="hero__split" aria-label="Desglose del ahorro">
         <div>
           <dt>Balance</dt>
           <dd className="num">{formatEURSigned(progress.balanceCents)}</dd>
         </div>
         <div data-op="+">
-          <dt>Aportes a hucha</dt>
-          <dd className="num tone-ahorro">{formatEUR(progress.aportesCents)}</dd>
+          <dt>Hucha</dt>
+          <dd className={`num ${progress.aportesCents < 0 ? 'tone-retirada' : 'tone-ahorro'}`}>
+            {formatEUR(progress.aportesCents)}
+          </dd>
         </div>
         <div data-op="=">
           <dt>Ahorro total</dt>

@@ -120,6 +120,11 @@
   color: var(--mostaza);
 }
 
+/* Retiradas de la hucha (importes negativos): mandarina, 5,9:1 sobre --bg */
+.tone-retirada {
+  color: var(--mandarina);
+}
+
 /* ================================================================ pestanas */
 
 .tabs {
@@ -389,6 +394,11 @@
 .hint--hucha {
   margin-top: -6px;
   padding: 0 4px;
+}
+
+/* Meter / Sacar: dos opciones con flecha; Sacar se pinta en mandarina (data-kind="gasto") */
+.seg--dir button {
+  min-height: 44px;
 }
 
 /* ================================================================ formulario de registro */
@@ -721,6 +731,10 @@
   color: var(--mostaza);
 }
 
+.ticket[data-kind='ahorro'][data-out] .ticket__sum {
+  color: var(--mandarina);
+}
+
 .add-btn {
   display: grid;
   place-items: center;
@@ -817,12 +831,76 @@
   border-radius: 14px;
 }
 
-/* Aportes a la hucha: cerdito sobre mostaza */
+/* Aportes a la hucha: cerdito sobre mostaza; las retiradas, sobre mandarina */
 .swatch--hucha {
   display: grid;
   place-items: center;
   background: var(--mostaza);
   color: var(--tinta);
+}
+
+.swatch--hucha[data-out] {
+  background: var(--mandarina);
+}
+
+/* Sugerencias de concepto (lo ya usado), en una fila deslizable */
+.suggest {
+  display: flex;
+  gap: 6px;
+  margin: 8px -14px 0;
+  padding: 2px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  animation: fade-in 0.2s var(--ease-out);
+}
+
+.suggest::-webkit-scrollbar {
+  display: none;
+}
+
+.suggest li {
+  flex: 0 0 auto;
+}
+
+.suggest__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 14em;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--borde);
+  color: var(--texto);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    transform 0.16s var(--ease-out),
+    background-color 0.2s var(--ease-out);
+}
+
+.suggest__chip:active {
+  transform: scale(0.96);
+  background: var(--capa-2);
+}
+
+.suggest__dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+@media (hover: hover) {
+  .suggest__chip:hover {
+    background: var(--capa-2);
+  }
 }
 
 /* Barra de guardar, en la zona del pulgar */
@@ -1141,14 +1219,47 @@
   text-overflow: ellipsis;
 }
 
-.kpis .kpis__balance {
+/* Ahorro total de lo filtrado: la cifra que manda, con acceso rapido a la hucha */
+.kpi-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--r-card);
   background: var(--mostaza);
-  box-shadow: none;
   color: var(--tinta);
 }
 
-.kpis .kpis__balance dt {
-  color: var(--tinta);
+.kpi-total dl {
+  min-width: 0;
+}
+
+.kpi-total dt {
+  font: 500 10px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.kpi-total dd {
+  margin-top: 2px;
+  font-family: var(--display);
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* En negativo: rojo oscuro, porque --gasto sobre mostaza no llega al contraste (5,3:1 asi) */
+.kpi-total dd[data-negative] {
+  color: #8a2508;
+}
+
+.kpi-total :focus-visible {
+  outline-color: var(--tinta);
 }
 
 .days {
@@ -1549,6 +1660,165 @@
   text-overflow: ellipsis;
 }
 
+/* Accesos rapidos: + Hucha y Ajustar */
+.hero__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.btn--quick {
+  min-height: 44px;
+  padding: 0 14px;
+  gap: 6px;
+}
+
+.btn--quick-primary {
+  background: var(--mostaza);
+  color: var(--tinta);
+}
+
+.btn--quick-ink {
+  flex: 0 0 auto;
+  background: var(--tinta);
+  color: var(--mostaza);
+}
+
+@media (hover: hover) {
+  .btn--quick-primary:hover {
+    background: #f5cb67;
+  }
+
+  .btn--quick-ink:hover {
+    background: var(--capa-2);
+  }
+}
+
+/* Hojas de la hucha y de ajuste */
+.quick-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.quick-form .field {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.quick-form .hint b {
+  color: var(--texto);
+}
+
+.quick-form .hint b[data-negative] {
+  color: var(--gasto);
+}
+
+.quick-form .hint b.tone-ahorro {
+  color: var(--mostaza);
+}
+
+.quick-form .hint b.tone-retirada {
+  color: var(--mandarina);
+}
+
+.big-money {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 16px;
+  border-radius: var(--r);
+  background: var(--capa-2);
+  box-shadow: inset 0 0 0 1px var(--borde);
+  transition: box-shadow 0.2s var(--ease-out);
+}
+
+.big-money:focus-within {
+  box-shadow: inset 0 0 0 2px var(--mostaza);
+}
+
+.big-money[data-invalid] {
+  box-shadow: inset 0 0 0 2px var(--peligro);
+}
+
+.big-money input {
+  flex: 1;
+  min-width: 0;
+  min-height: 60px;
+  border: 0;
+  background: transparent;
+  font-family: var(--display);
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-align: right;
+}
+
+.big-money input:focus {
+  outline: none;
+}
+
+.big-money input::placeholder {
+  color: #8d998f;
+}
+
+.big-money span {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--texto-2);
+}
+
+.big-money .big-money__sign {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--mostaza);
+}
+
+.big-money[data-out] .big-money__sign,
+.big-money[data-out] input {
+  color: var(--mandarina);
+}
+
+.btn--save[data-out] {
+  background: var(--mandarina);
+}
+
+@media (hover: hover) {
+  .btn--primary.btn--save[data-out]:hover {
+    background: var(--gasto);
+  }
+}
+
+.adjust-now {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--r);
+  background: var(--capa-2);
+}
+
+.adjust-now dt {
+  font: 500 11px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--texto-2);
+}
+
+.adjust-now dd {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.adjust-now dd[data-negative] {
+  color: var(--gasto);
+}
+
 .hero__goal {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -1780,24 +2050,108 @@
   font-size: 12px;
 }
 
-/* Tabla de periodos */
-.table-wrap {
+/* Tabla de periodos: primera columna fija y scroll horizontal con aviso en el borde */
+.scroll-x {
+  position: relative;
   border-radius: var(--r-card);
   background: var(--capa-1);
+  overflow: hidden;
+}
+
+.table-wrap {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.table-wrap:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Degradado + flecha en el borde derecho mientras quedan columnas por ver */
+.scroll-x::after,
+.scroll-x__hint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease-out);
+}
+
+.scroll-x::after {
+  content: '';
+  width: 36px;
+  background: linear-gradient(90deg, rgb(26 36 32 / 0), var(--capa-1) 85%);
+}
+
+.scroll-x__hint {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 32px;
+  top: 6px;
+  bottom: auto;
+  color: var(--mostaza);
+}
+
+.scroll-x[data-more-right]::after,
+.scroll-x[data-more-right] .scroll-x__hint {
+  opacity: 1;
+}
+
+.scroll-x[data-more-right] .scroll-x__hint {
+  animation: nudge 1.6s var(--ease-out) 0.4s 2;
+}
+
+@keyframes nudge {
+  0%,
+  60%,
+  100% {
+    transform: translateX(0);
+  }
+  30% {
+    transform: translateX(3px);
+  }
+}
+
+/* La columna fija marca el corte con una sombra cuando ya se ha desplazado */
+.scroll-x[data-more-left] .table th:first-child {
+  box-shadow: 6px 0 8px -6px rgb(4 8 6 / 0.9);
 }
 
 .table {
   width: 100%;
-  border-collapse: collapse;
+  /* separate: con collapse la celda fija (sticky) pierde sus bordes al desplazarse */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 13px;
 }
 
 .table th,
 .table td {
-  padding: 9px 8px;
+  padding: 9px 6px;
   text-align: right;
   white-space: nowrap;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 12px;
+}
+
+.table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding-left: 12px;
+  background: var(--capa-1);
+  transition: box-shadow 0.2s var(--ease-out);
+}
+
+.table td[data-negative] {
+  color: var(--gasto);
 }
 
 .table thead th {
@@ -1826,12 +2180,18 @@
   color: var(--texto-2);
 }
 
-.table tbody tr + tr {
+/* Con border-collapse: separate las filas no pintan borde: va en sus celdas */
+.table tbody tr + tr > * {
   border-top: 1px solid var(--capa-2);
 }
 
 .table tr[data-current] {
   background: rgb(242 193 78 / 0.1);
+}
+
+/* La celda fija es opaca: mismo tinte de la fila actual, pero mezclado con el fondo */
+.table tr[data-current] th:first-child {
+  background: color-mix(in srgb, var(--mostaza) 10%, var(--capa-1));
 }
 
 .table tr[data-empty] td {

@@ -21,7 +21,6 @@ function sample(): AppData {
       date,
       type,
       lines: lines.map(([concept, amountCents, categoryId]) => ({ concept, amountCents, categoryId })),
-      corrections: [],
     })
   }
   add('2026-12-01', 'ingreso', [['Nómina', 50000, 'sueldo']])
@@ -33,7 +32,7 @@ function sample(): AppData {
 
 describe('totales', () => {
   it('resume ingresos, gastos y balance', () => {
-    expect(summarize(sample().entries)).toEqual({ ingresos: 50000, gastos: 6550, balance: 43450, aportes: 0, ahorro: 43450 })
+    expect(summarize(sample().entries)).toEqual({ ingresos: 50000, gastos: 6550, balance: 43450, aportes: 0, retiradas: 0, ahorro: 43450 })
   })
 
   it('agrupa por categoria sumando lineas', () => {
@@ -125,7 +124,6 @@ describe('CSV: inyeccion de formulas', () => {
       date: '2026-12-03',
       type: 'gasto',
       lines: [{ concept: '=1+1', amountCents: 500, categoryId: 'comida' }],
-      corrections: [],
     })
     // Concepto neutralizado; el importe negativo sigue siendo un numero.
     expect(buildCSV(d)).toContain(`;'=1+1;Comida;-5,00`)
@@ -139,7 +137,6 @@ describe('tarros: reto terminado', () => {
       date: '2027-04-15',
       type: 'ingreso',
       lines: [{ concept: 'Bizum', amountCents: 100, categoryId: 'extra' }],
-      corrections: [],
     })
     const weeks = totalsByWeek(d.entries, d.startDate, d.weeks)
     expect(computeJars(weeks, d.goalCents, 20, '2027-04-19')[19].tone).toBe('parcial')

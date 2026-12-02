@@ -1,4 +1,4 @@
-import { formatEURSigned } from '../lib/money'
+import { formatCompact, formatEURSigned } from '../lib/money'
 import { rangeLabel, weekRange } from '../lib/dates'
 import type { Jar } from '../lib/totals'
 
@@ -44,7 +44,7 @@ export function Jars({ jars, startDate, active }: JarsProps) {
             </span>
             {j.tone !== 'vacio' && (
               <b className="jar__value num" aria-hidden="true">
-                {Math.round(j.ahorro / 100).toLocaleString('es-ES').replace('-', '−')}
+                {formatCompact(j.ahorro)}
               </b>
             )}
           </li>
